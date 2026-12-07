@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FCSEEE ファーストコンタクト・シミュレーション</title>
+  <link rel="stylesheet" href="css/base.css">
+</head>
+<body>
+<main>
+  <h1>FCSEEE<br><small>ファーストコンタクト・シミュレーション</small></h1>
+
+  <div class="panel">
+    <p><strong>チームの参加画面は準備中です。</strong></p>
+    <p>いまは、学校の端末とネットワークで使えるかを調べる「接続テスト」だけ使えます。</p>
+    <p><a class="button" href="check.html">接続テストをする</a></p>
+  </div>
+
+  <footer>FCSEEE <span id="ver"></span></footer>
+</main>
+<script type="module">
+  import { PROTOCOL_VERSION } from './shared/version.js';
+  document.getElementById('ver').textContent = `通信の版 ${PROTOCOL_VERSION}`;
+</script>
+</body>
+</html>
