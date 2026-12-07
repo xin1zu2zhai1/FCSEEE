@@ -7,9 +7,11 @@
 // （この差し替えは localhost で開いたときだけ効く）。
 //   1, 2 … ふつうのサーバー
 //   3    … 大きいデータを捨てるサーバー（「大きいデータ 届かない」になるはず）
-//   4, 5 … だれも待っていないポート（「つながらない」になるはず）
-// 期待：使えるのは2つ → 「この端末・このネットワークで使えます」。
-// そのあと、ふつうのサーバーを1つだけにして「余裕がありません」、0にして「使えません」も確かめる。
+//   4    … 保持（retain）しないサーバー（「保持 使えない」になるはず）
+//   5    … だれも待っていないポート（「つながらない」「接続を断られました」になるはず）
+// 期待：使えるのは3つ → 「この端末・このネットワークで使えます」。
+// そのあと、組み合わせを変えて「余裕がありません」「使えません」「注意があります」や、
+// WebSocket はつながるのに MQTT の応答がないサーバー（サーバー側の不調）の見分けも確かめる。
 //
 // FCSEEE-HOST が隣のフォルダにあれば、ホストのページが共通部分を読み込めるかも確かめる。
 
@@ -59,8 +61,11 @@ function startStatic() {
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server)));
 }
 
-// WebSocket で待つ MQTT サーバー。dropBig なら 10KB を超える通信を捨てる。
-function startBroker({ dropBig = false } = {}) {
+// WebSocket で待つ MQTT サーバー。
+//   dropBig  … 10KB を超える通信を捨てる
+//   noRetain … 保持（retain）しない
+//   silent   … WebSocket はつながるが、MQTT には応答しない（サーバー側の不調のまね）
+function startBroker({ dropBig = false, noRetain = false, silent = false } = {}) {
   const aedes = Aedes();
   if (dropBig) {
     aedes.authorizePublish = (client, packet, cb) => {
@@ -68,9 +73,15 @@ function startBroker({ dropBig = false } = {}) {
       cb(null);
     };
   }
+  if (noRetain) {
+    aedes.persistence.storeRetained = (packet, cb) => cb();
+  }
   const httpServer = http.createServer();
   const wss = new WebSocketServer({ server: httpServer });
-  wss.on('connection', (ws) => aedes.handle(createWebSocketStream(ws)));
+  wss.on('connection', (ws) => {
+    if (silent) return;
+    aedes.handle(createWebSocketStream(ws));
+  });
   return new Promise((resolve) => httpServer.listen(0, '127.0.0.1', () => {
     resolve({
       url: `ws://127.0.0.1:${httpServer.address().port}`,
@@ -107,6 +118,9 @@ const base = `http://127.0.0.1:${staticServer.address().port}`;
 const good1 = await startBroker();
 const good2 = await startBroker();
 const lossy = await startBroker({ dropBig: true });
+const noRetain1 = await startBroker({ noRetain: true });
+const noRetain2 = await startBroker({ noRetain: true });
+const silent = await startBroker({ silent: true });
 const dead1 = await deadUrl();
 const dead2 = await deadUrl();
 
@@ -135,21 +149,27 @@ try {
     await page.waitForURL(/check\.html$/);
   });
 
-  await step('2つ使える → 使えます（大きいデータを捨てるサーバーと、つながらないサーバーを見分ける）', async () => {
-    const r = await runCheck(page, base, [good1.url, good2.url, lossy.url, dead1, dead2]);
+  await step('3つ使える → 使えます（大きいデータ・保持・つながらないを見分ける）', async () => {
+    const r = await runCheck(page, base, [good1.url, good2.url, lossy.url, noRetain1.url, dead1]);
     console.log('  ', r.verdict);
     for (const row of r.rows) console.log('   ', row.join(' | '));
     for (const h of r.hints) console.log('   *', h);
     assert.match(r.verdict, /この端末・このネットワークで使えます/);
-    assert.match(r.verdict, /5つの通信サーバーのうち2つ/);
+    assert.match(r.verdict, /5つの通信サーバーのうち3つ/);
     assert.match(r.rows[0][1], /OK/);
     assert.match(r.rows[0][2], /秒/);
     assert.match(r.rows[0][3], /OK/);
+    assert.match(r.rows[0][4], /OK/);
     assert.match(r.rows[2][1], /OK/);
     assert.match(r.rows[2][3], /届かない/);
-    assert.match(r.rows[3][1], /つながらない/);
+    assert.match(r.rows[2][4], /OK/);
+    assert.match(r.rows[3][3], /OK/);
+    assert.match(r.rows[3][4], /使えない/);
+    assert.match(r.rows[4][0], /接続を断られました/);
     assert.match(r.rows[4][1], /つながらない/);
     assert.ok(r.hints.some((h) => h.includes('大きいデータ')));
+    assert.ok(r.hints.some((h) => h.includes('「保持」が使えませんでした。ほかのサーバーで補えます')));
+    assert.ok(r.hints.some((h) => h.includes('テザリング')));
   });
 
   await step('結果をコピーできる', async () => {
@@ -158,7 +178,9 @@ try {
     await page.waitForSelector('#copied:not([hidden])');
     const text = await page.evaluate(() => navigator.clipboard.readText());
     assert.match(text, /FCSEEE 接続テスト結果/);
-    assert.match(text, /5つ中2つ使える/);
+    assert.match(text, /5つ中3つ使える/);
+    assert.match(text, /保持できない/);
+    assert.match(text, /WebSocket: 接続を断られました/);
   });
 
   await step('1つだけ → 余裕がありません', async () => {
@@ -170,6 +192,22 @@ try {
     const r = await runCheck(page, base, [dead1, dead2]);
     assert.match(r.verdict, /使えません/);
     assert.ok(r.hints.some((h) => h.includes('情報担当') && h.includes('127.0.0.1')));
+  });
+
+  await step('WebSocket は届くのに応答がない → サーバー側の不調と伝える', async () => {
+    const r = await runCheck(page, base, [silent.url, good1.url, good2.url]);
+    for (const row of r.rows) console.log('   ', row.join(' | '));
+    assert.match(r.verdict, /使えます/);
+    assert.match(r.rows[0][1], /つながらない/);
+    assert.match(r.rows[0][0], /サーバーまでは届いています/);
+    assert.ok(r.hints.some((h) => h.includes('サーバー側の一時的な不調')));
+    assert.ok(!r.hints.some((h) => h.includes('テザリング')));
+  });
+
+  await step('使えるサーバーのどれも保持しない → 注意があります', async () => {
+    const r = await runCheck(page, base, [noRetain1.url, noRetain2.url]);
+    assert.match(r.verdict, /使えます（注意があります）/);
+    assert.ok(r.hints.some((h) => h.includes('使えるサーバーのどれでも「保持」が使えませんでした')));
   });
 
   await step('もう一度テストできる', async () => {
@@ -202,7 +240,7 @@ try {
   });
 } finally {
   await browser.close();
-  await Promise.all([good1.close(), good2.close(), lossy.close()]);
+  await Promise.all([good1, good2, lossy, noRetain1, noRetain2, silent].map((b) => b.close()));
   staticServer.close();
 }
 

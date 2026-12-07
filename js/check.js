@@ -1,8 +1,13 @@
 // 接続テスト画面。
-// 5つの公開MQTTサーバーそれぞれに、つながるか・送った通信が戻ってくるか（往復時間）・
-// 大きいデータ（約30KB）が通るかを調べ、「この端末・このネットワークで使えるか」を判定する。
+// 5つの公開MQTTサーバーそれぞれについて、次を調べて「この端末・このネットワークで使えるか」を判定する。
+//   接続        … つながるか
+//   往復        … 送った通信が戻ってくるか、その時間
+//   大きいデータ … 約30KB（本番の上限）が通るか
+//   保持        … あとからつないだ端末に最新の状態を渡すしくみ（retain）が使えるか
+// つながらなかったサーバーは、WebSocket だけで届くかも調べて、
+// 「途中で止められている」のか「サーバーが応答しない」のかの見当をつける。
 
-import { resolveBrokers } from '../shared/brokers.js';
+import { resolveBrokers, brokerUrl } from '../shared/brokers.js';
 import { MultiBroker } from '../shared/net.js';
 import { checkTopic } from '../shared/protocol.js';
 import { randomKey, seal, open, toHex, randomBytes } from '../shared/crypto.js';
@@ -15,6 +20,9 @@ const CONNECT_WAIT_MS = 12000; // 1つのサーバーにつながるまで待つ
 const PING_TRIES = 3; // 小さい通信を送る回数（購読が間に合わない場合に備えて）
 const PING_WAIT_MS = 3000;
 const BIG_WAIT_MS = 10000;
+const ACK_WAIT_MS = 5000; // サーバーが受け取ったという返事を待つ時間
+const RETAIN_WAIT_MS = 5000;
+const PROBE_WAIT_MS = 8000; // WebSocket だけで届くかを待つ時間
 const SLOW_MS = 1500; // これより遅い往復は「遅い」と伝える
 
 const $ = (id) => document.getElementById(id);
@@ -26,6 +34,14 @@ let lastReport = '';
 
 function errText(err) {
   return String(err && err.message ? err.message : err);
+}
+
+function withTimeout(promise, ms) {
+  let timer;
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('時間切れ')), ms); }),
+  ]).finally(() => clearTimeout(timer));
 }
 
 function el(tag, attrs = {}, ...children) {
@@ -41,6 +57,15 @@ function el(tag, attrs = {}, ...children) {
 function seconds(ms) {
   return `${(ms / 1000).toFixed(ms < 1000 ? 2 : 1)}秒`;
 }
+
+const names = (rows) => rows.map((r) => r.host).join('、');
+
+// つながらなかったときの、WebSocket だけの確認の結果
+const REACH_TEXT = {
+  open: 'サーバーまでは届いていますが、サーバーが応答しません',
+  error: '接続を断られました',
+  timeout: 'サーバーまで届きません（応答なし）',
+};
 
 // ---- 表示 ---------------------------------------------------------------
 
@@ -65,6 +90,8 @@ function renderDevice(diag) {
   $('ua').textContent = diag.userAgent;
 }
 
+const WAIT = () => el('span', { class: 'tag wait' }, '…');
+
 function connCell(r) {
   if (r.conn === 'ok') return el('span', { class: 'tag ok' }, 'OK');
   if (r.conn === 'fail') return el('span', { class: 'tag bad' }, 'つながらない');
@@ -77,14 +104,14 @@ function rttCell(r) {
   }
   if (r.echo === 'fail') return el('span', { class: 'tag bad' }, '戻らない');
   if (r.conn === 'fail') return '－';
-  return el('span', { class: 'tag wait' }, '…');
+  return WAIT();
 }
 
-function bigCell(r) {
-  if (r.big === 'ok') return el('span', { class: 'tag ok' }, 'OK');
-  if (r.big === 'fail') return el('span', { class: 'tag bad' }, '届かない');
-  if (r.big === 'skip') return '－';
-  return el('span', { class: 'tag wait' }, '…');
+function resultCell(value, failText) {
+  if (value === 'ok') return el('span', { class: 'tag ok' }, 'OK');
+  if (value === 'fail') return el('span', { class: 'tag bad' }, failText);
+  if (value === 'skip') return '－';
+  return WAIT();
 }
 
 function renderBrokers(rows) {
@@ -92,12 +119,16 @@ function renderBrokers(rows) {
   body.replaceChildren();
   for (const r of rows) {
     const name = el('td', {}, el('span', { class: 'host' }, `${r.host}:${r.port}`));
-    if (r.error && r.conn === 'fail') name.append(el('br'), el('small', {}, r.error));
+    if (r.conn === 'fail') {
+      if (r.reach) name.append(el('br'), el('small', {}, REACH_TEXT[r.reach]));
+      if (r.error) name.append(el('br'), el('small', { class: 'muted' }, r.error));
+    }
     body.append(el('tr', {},
       name,
       el('td', {}, connCell(r)),
       el('td', { class: 'num' }, rttCell(r)),
-      el('td', {}, bigCell(r)),
+      el('td', {}, resultCell(r.big, '届かない')),
+      el('td', {}, resultCell(r.retain, '使えない')),
     ));
   }
 }
@@ -149,29 +180,51 @@ function judge({ diag, libError, rows }) {
   }
 
   const connected = rows.filter((r) => r.conn === 'ok');
-  if (!libError && rows.length > 0 && connected.length === 0) {
+  const failed = rows.filter((r) => r.conn === 'fail');
+  // サーバーまでは届いたのに応答がない → サーバー側の不調
+  const silent = failed.filter((r) => r.reach === 'open');
+  // サーバーまで届かない → 途中で止められているか、サーバーが止まっている
+  const unreached = failed.filter((r) => r.reach !== 'open');
+
+  if (!libError && rows.length > 0 && connected.length === 0 && silent.length === 0) {
     hints.push({
       text: 'どの通信サーバーにもつながりませんでした。学校のネットワークのフィルタで止められている可能性があります。情報担当の方に、次の接続先への通信（WebSocket・TLS）を許可してもらってください。スマートフォンのテザリングなど別の回線で試すと、原因がネットワークかどうか確かめられます。',
       hosts: rows.map((r) => `${r.host}:${r.port}`),
     });
-  } else if (connected.length > 0) {
-    const ok443 = rows.filter((r) => r.port === 443 && r.conn === 'ok');
+  } else if (unreached.length > 0) {
+    const ok443 = connected.filter((r) => r.port === 443);
     const other = rows.filter((r) => r.port !== 443);
-    if (ok443.length > 0 && other.length > 0 && other.every((r) => r.conn === 'fail')) {
+    const otherBlocked = other.length > 0 && other.every((r) => r.conn === 'fail' && r.reach !== 'open');
+    if (ok443.length > 0 && otherBlocked) {
       hints.push({
-        text: '443番以外のポートが止められているようです。443番のサーバーだけで使えますが、余裕を持たせるには、情報担当の方に次の接続先への通信の許可をお願いしてください。',
+        text: '443番以外のポートが止められているようです。いまは443番のサーバーで使えますが、余裕を持たせるには、情報担当の方に次の接続先への通信の許可をお願いしてください。',
         hosts: other.map((r) => `${r.host}:${r.port}`),
       });
     }
+    const fail443 = unreached.filter((r) => r.port === 443);
+    if (ok443.length > 0 && fail443.length > 0) {
+      hints.push({ text: `${names(fail443)} は443番ですが、届きませんでした。サーバーが止まっているか、フィルタで止められている可能性があります。` });
+    }
+    hints.push({ text: '同じ端末をスマートフォンのテザリングなど別の回線につないでもう一度試すと、学校のネットワークで止められているのか、サーバーの不調なのかを見分けられます（別の回線ではつながる → 学校のネットワーク、別の回線でもつながらない → サーバーの不調）。' });
+  }
+  if (silent.length > 0) {
+    hints.push({ text: `${names(silent)} は、サーバーまでは届きましたが応答がありませんでした。サーバー側の一時的な不調と考えられます（学校のネットワークの問題ではありません）。時間をおいてもう一度試してください。` });
   }
 
   const noEcho = rows.filter((r) => r.echo === 'fail');
   if (noEcho.length > 0) {
-    hints.push({ text: `${noEcho.map((r) => r.host).join('、')} はつながりましたが、送った通信が戻ってきませんでした。サーバーの混雑か、途中で止められている可能性があります。` });
+    hints.push({ text: `${names(noEcho)} はつながりましたが、送った通信が戻ってきませんでした。サーバーの混雑か、途中で止められている可能性があります。` });
   }
   const noBig = rows.filter((r) => r.rtt != null && r.big === 'fail');
   if (noBig.length > 0) {
-    hints.push({ text: `${noBig.map((r) => r.host).join('、')} では大きいデータ（絵など）が届きませんでした。` });
+    hints.push({ text: `${names(noBig)} では大きいデータ（絵など）が届きませんでした。` });
+  }
+  const noRetain = rows.filter((r) => r.retain === 'fail');
+  const retainMissing = usable.length > 0 && !usable.some((r) => r.retain === 'ok');
+  if (retainMissing) {
+    hints.push({ text: '使えるサーバーのどれでも「保持」が使えませんでした。「保持」は、あとからつないだ端末やつなぎ直した端末に最新の状態を渡すしくみです。ホストがつながっていれば補えますが、つなぎ直したあと表示がそろうまで時間がかかることがあります。' });
+  } else if (noRetain.length > 0) {
+    hints.push({ text: `${names(noRetain)} では「保持」が使えませんでした。ほかのサーバーで補えます。` });
   }
   const rtts = usable.map((r) => r.rtt).sort((a, b) => a - b);
   if (rtts.length > 0 && rtts[0] > SLOW_MS) {
@@ -190,7 +243,7 @@ function judge({ diag, libError, rows }) {
     kind = 'warn';
     title = '使えますが、余裕がありません';
     detail = `使える通信サーバーが${total}つのうち1つだけです。授業中にそのサーバーが止まると、通信できなくなります。`;
-  } else if (!diag.storage) {
+  } else if (!diag.storage || retainMissing) {
     kind = 'warn';
     title = '使えます（注意があります）';
     detail = `${total}つの通信サーバーのうち${usable.length}つが使えました。`;
@@ -218,10 +271,16 @@ function makeReport({ diag, rows, result }) {
     '通信サーバー:',
   ];
   for (const r of rows) {
-    const conn = r.conn === 'ok' ? '接続OK' : `接続できない${r.error ? `（${r.error}）` : ''}`;
-    const rtt = r.rtt != null ? `往復${seconds(r.rtt)}` : (r.echo === 'fail' ? '戻らない' : '－');
-    const big = r.big === 'ok' ? '大きいデータOK' : (r.big === 'fail' ? '大きいデータ届かない' : '－');
-    lines.push(`- ${r.host}:${r.port} ${conn} ${rtt} ${big}`);
+    let line;
+    if (r.conn === 'ok') {
+      const rtt = r.rtt != null ? `往復${seconds(r.rtt)}` : '戻らない';
+      const big = r.big === 'ok' ? '大きいデータOK' : (r.big === 'fail' ? '大きいデータ届かない' : '－');
+      const retain = r.retain === 'ok' ? '保持OK' : (r.retain === 'fail' ? '保持できない' : '－');
+      line = `接続OK ${rtt} ${big} ${retain}`;
+    } else {
+      line = `接続できない${r.error ? `（${r.error}）` : ''}${r.reach ? ` WebSocket: ${REACH_TEXT[r.reach]}` : ''}`;
+    }
+    lines.push(`- ${r.host}:${r.port} ${line}`);
   }
   if (result.hints.length > 0) {
     lines.push('わかったこと:');
@@ -285,6 +344,34 @@ function waitEcho(run, brokerId, id, ms) {
   });
 }
 
+// MQTT ではつながらなかったサーバーに、WebSocket だけでつないでみる。
+//   open    … サーバーまでは届く（MQTT の応答がない＝サーバー側の不調）
+//   error   … 断られた
+//   timeout … 応答がない（途中で止められているか、サーバーが止まっている）
+function probeWebSocket(url, ms) {
+  return new Promise((resolve) => {
+    let ws = null;
+    let settled = false;
+    const done = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try { if (ws) ws.close(); } catch { /* 閉じるときの失敗は無視する */ }
+      resolve(result);
+    };
+    const timer = setTimeout(() => done('timeout'), ms);
+    try {
+      ws = new WebSocket(url, 'mqtt');
+    } catch {
+      done('error');
+      return;
+    }
+    ws.onopen = () => done('open');
+    ws.onerror = () => done('error');
+    ws.onclose = () => done('error');
+  });
+}
+
 async function testBroker(run, row, render) {
   const state = await waitConnected(run.net, row.id, CONNECT_WAIT_MS);
   if (run.cancelled) return;
@@ -293,12 +380,16 @@ async function testBroker(run, row, render) {
     const s = run.net.statuses().find((x) => x.id === row.id);
     row.error = (s && s.error) || (state === 'timeout' ? '時間切れ' : null);
     row.big = 'skip';
+    row.retain = 'skip';
+    render();
+    row.reach = await probeWebSocket(brokerUrl(row.broker), PROBE_WAIT_MS);
     render();
     return;
   }
   row.conn = 'ok';
   render();
 
+  // 小さい通信の往復
   for (let i = 0; i < PING_TRIES && row.rtt == null; i += 1) {
     const id = toHex(randomBytes(8));
     const payload = await run.encode({ id, kind: 'ping' });
@@ -312,21 +403,44 @@ async function testBroker(run, row, render) {
   if (row.rtt == null) {
     row.echo = 'fail';
     row.big = 'skip';
+    row.retain = 'skip';
     render();
     return;
   }
   render();
 
   // 大きいデータ：暗号化した本番の上限に近い大きさで送る。
-  const id = toHex(randomBytes(8));
-  const pad = toHex(randomBytes(Math.floor((MAX_MESSAGE_BYTES - 200) / 2)));
-  const payload = await run.encode({ id, kind: 'big', pad });
-  const echo = waitEcho(run, row.id, id, BIG_WAIT_MS);
-  run.net.publishTo(row.id, run.topic, payload, { qos: 1 }).catch((err) => { row.error = errText(err); });
-  const t = await echo;
-  if (run.cancelled) return;
-  row.big = t != null ? 'ok' : 'fail';
-  render();
+  {
+    const id = toHex(randomBytes(8));
+    const pad = toHex(randomBytes(Math.floor((MAX_MESSAGE_BYTES - 200) / 2)));
+    const payload = await run.encode({ id, kind: 'big', pad });
+    const echo = waitEcho(run, row.id, id, BIG_WAIT_MS);
+    run.net.publishTo(row.id, run.topic, payload, { qos: 1 }).catch((err) => { row.error = errText(err); });
+    const t = await echo;
+    if (run.cancelled) return;
+    row.big = t != null ? 'ok' : 'fail';
+    render();
+  }
+
+  // 保持：保持つきで送り、サーバーが受け取ってから購読して、届くかを見る。最後に消す。
+  {
+    const topic = `${run.topic}/r/${row.id}`;
+    const id = toHex(randomBytes(8));
+    const payload = await run.encode({ id, kind: 'retain' });
+    try {
+      await withTimeout(run.net.publishTo(row.id, topic, payload, { qos: 1, retain: true }), ACK_WAIT_MS);
+    } catch { /* 返事がなくても、購読して確かめる */ }
+    if (run.cancelled) return;
+    const echo = waitEcho(run, row.id, id, RETAIN_WAIT_MS);
+    run.net.subscribe(topic, 1);
+    const t = await echo;
+    if (run.cancelled) return;
+    row.retain = t != null ? 'ok' : 'fail';
+    render();
+    try {
+      await withTimeout(run.net.publishTo(row.id, topic, new Uint8Array(0), { qos: 1, retain: true }), ACK_WAIT_MS);
+    } catch { /* 消せなくても、宛先は使い捨てなので害はない */ }
+  }
 }
 
 async function loadMqtt() {
@@ -357,7 +471,17 @@ async function runTest() {
 
   const brokers = resolveBrokers();
   const rows = brokers.map((b) => ({
-    id: b.id, host: b.host, port: b.port, conn: 'wait', rtt: null, echo: null, big: 'wait', error: null,
+    id: b.id,
+    host: b.host,
+    port: b.port,
+    broker: b,
+    conn: 'wait',
+    rtt: null,
+    echo: null,
+    big: 'wait',
+    retain: 'wait',
+    reach: null,
+    error: null,
   }));
   let done = 0;
   const render = () => {
@@ -407,7 +531,7 @@ async function runTest() {
     await Promise.all(rows.map((row) => testBroker(run, row, render).finally(() => { done += 1; render(); })));
     run.net.stop();
   } else {
-    for (const r of rows) { r.conn = 'fail'; r.big = 'skip'; }
+    for (const r of rows) { r.conn = 'fail'; r.big = 'skip'; r.retain = 'skip'; }
   }
   if (run.cancelled) return;
 
