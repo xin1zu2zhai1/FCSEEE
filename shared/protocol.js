@@ -38,6 +38,12 @@ export function artKindOfTopic(topic) {
   return m && ART_KINDS.includes(m[1]) ? m[1] : null;
 }
 
+// 受信箱の宛先（…/g1/A/inbox/3）から、何通目かを読み取る。
+export function inboxNumOfTopic(topic) {
+  const m = /\/inbox\/([1-9]\d{0,2})$/.exec(topic);
+  return m ? Number(m[1]) : null;
+}
+
 // チームの呼び名（スロット）：グループ番号とチーム（A か B）で 'g1A' のように表す。
 export function slotId(g, t) {
   if (!Number.isInteger(g) || g < 1) throw new Error('グループ番号が不正です');

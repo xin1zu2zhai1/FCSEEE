@@ -7,10 +7,11 @@
 //   - あいさつは、ホストの進行状態に載るまで5秒ごとに送り直す。
 //   - 設定フェーズでは、自分のチームの宛先（mine：カードと設定シート、art：絵）を受け取る。
 //     書いたものはこの端末に保存してからホストへ送り、mine に載るまで送り直す（outbox）。
+//   - 接近・接触フェーズでは、受信箱（inbox/{n}）も受け取る。画面は js/teamplay.js。
 
 import { resolveBrokers } from '../shared/brokers.js';
 import { RoomLink, loadMqtt } from '../shared/link.js';
-import { newId, parseSlot, artKindOfTopic, ART_KINDS } from '../shared/protocol.js';
+import { newId, parseSlot, artKindOfTopic, inboxNumOfTopic, ART_KINDS } from '../shared/protocol.js';
 import { Presence } from '../shared/presence.js';
 import { createStore } from '../shared/storage.js';
 import { keepAwake, onVisible } from '../shared/device.js';
@@ -30,6 +31,11 @@ import { ATTRIBUTE_PICK } from '../shared/deal.js';
 import { isValidDrawing, isEmptyDrawing } from '../shared/drawing.js';
 import { cardEl, cardName, artThumb } from '../shared/cardview.js';
 import { openPad } from './drawpad.js';
+import { playOutboxDone } from '../shared/approach.js';
+import {
+  playInit, playLoad, playReset, onInbox, onInboxEmpty, haveInbox, playReconcile, onPlayState, tickPlay, renderPlay,
+  commitPlayNotes,
+} from './teamplay.js';
 
 const store = createStore('fcseee-team');
 // タブごとの保存（同じブラウザで2つのチームを開いて試すときに、混ざらないように）
@@ -38,7 +44,10 @@ const tabStore = createStore('fcseee-team', (() => { try { return globalThis.ses
 // つないだ直後は、ホストからの便りを待つ（その間は「×」と出さない）
 const HOST_GRACE_MS = 10 * 1000;
 
-const SCREENS = ['screen-code', 'screen-connecting', 'screen-choose', 'screen-lobby', 'screen-setting', 'screen-message'];
+const SCREENS = ['screen-code', 'screen-connecting', 'screen-choose', 'screen-lobby', 'screen-setting', 'screen-play', 'screen-message'];
+const PLAY_PHASES = ['approach', 'contact'];
+// 送り直しをやめてよいか（設定フェーズの分と、接近・接触フェーズの分）
+const DONE = { ...outboxDone, ...playOutboxDone };
 const DRAFT_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 const ART_TITLES = { ship: '宇宙船の絵', alien: '異星人の姿の絵' };
 const IDLE = () => ({ role: 'idle', slot: null, req: null, wasOwner: false });
@@ -73,6 +82,7 @@ const app = {
   picking: new Set(), // 選んでいる属性カード
   lastReroll: null, // 自分が出した引き直しの申し出
   built: '', // 設定シートの入力欄を作ったときの組み合わせ
+  viewSheet: false, // 接近・接触フェーズの間に、自分たちの設定を見ている
 };
 
 function errText(err) {
@@ -298,6 +308,10 @@ async function connect(code, restore) {
   link.addEventListener('empty', (e) => {
     if (e.detail.topic === link.t.state) roomClosed();
     else if (e.detail.topic === app.subs[0]) clearMine(); // ホストが配ったカードを消した
+    else if (app.subs[2] && e.detail.topic.startsWith(app.subs[2].slice(0, -1))) { // 受信箱を消した（やり直し）
+      onInboxEmpty(inboxNumOfTopic(e.detail.topic));
+      refreshView();
+    }
   });
   link.subscribe(link.t.state);
   link.subscribe(link.t.presence);
@@ -343,6 +357,7 @@ function startTimers() {
   app.timers.push(setInterval(() => sendHello(), HEARTBEAT_MS));
   app.timers.push(setInterval(() => { renderStatus(); if (app.greet && !app.greet.done) renderGreet(); }, 5000));
   app.timers.push(setInterval(() => flushOutbox(), OUTBOX_RESEND_MS));
+  app.timers.push(setInterval(() => tickPlay(), 1000));
 }
 
 function onStatus(e) {
@@ -365,6 +380,7 @@ function onEnvelope(e) {
     if (!retain) app.host.seen('host', brokerId);
     if (first && isNewerState(app.state, env.body)) {
       app.state = env.body;
+      onPlayState(app.state);
       clearTimeout(app.joinTimer);
       afterState();
     }
@@ -381,6 +397,10 @@ function onEnvelope(e) {
   } else if (app.subs.length && !mismatch && first) {
     if (topic === app.subs[0] && env.type === 'mine') onMine(env.body);
     else if (topic.startsWith(app.subs[1].slice(0, -1)) && env.type === 'art') onArt(artKindOfTopic(topic), env.body);
+    else if (topic.startsWith(app.subs[2].slice(0, -1)) && env.type === 'inbox') {
+      onInbox(inboxNumOfTopic(topic), env.body);
+      refreshView();
+    }
   }
 }
 
@@ -526,17 +546,22 @@ function keepAwakeOnce() {
 
 function slotTopics() {
   const p = parseSlot(app.me.slot);
-  return p && app.link && app.link.t ? [app.link.t.mine(p.g, p.t), app.link.t.artAll(p.g, p.t)] : [];
+  return p && app.link && app.link.t
+    ? [app.link.t.mine(p.g, p.t), app.link.t.artAll(p.g, p.t), app.link.t.inboxAll(p.g, p.t)]
+    : [];
 }
 
-// 自分のチームの宛先（mine と art）を受け取る。担当か閲覧のときだけ。
+// 自分のチームの宛先（mine・art・inbox）を受け取る。担当か閲覧のときだけ。
 function syncSubs(status) {
   const want = (status === 'owner' || status === 'viewer') ? slotTopics() : [];
   if (want.join('|') === app.subs.join('|')) return;
   resetSlotData();
   app.subs = want;
   for (const t of want) app.link.subscribe(t);
-  if (status === 'owner') app.local = loadLocal();
+  if (status === 'owner') {
+    app.local = loadLocal();
+    playLoad();
+  }
   // 受け取り始めたことをホストに知らせる（保持をしないサーバーでも、足りないものを送ってもらえる）
   if (want.length) sendHelloSoon(400);
 }
@@ -554,6 +579,8 @@ function resetSlotData() {
   app.picking = new Set();
   app.lastReroll = null;
   app.built = '';
+  app.viewSheet = false;
+  playReset();
 }
 
 // ホストが配ったカードを消した（参加と練習に戻った）。
@@ -564,13 +591,14 @@ function clearMine() {
   app.outbox = new Map();
   app.picking = new Set();
   app.built = '';
+  playReset();
   if (app.state) afterState();
 }
 
 function onMine(body) {
   if (!body || body.slot !== app.me.slot) return;
   app.mineCand = body;
-  if (applyMine()) refreshSetting();
+  if (applyMine()) refreshView();
 }
 
 // 進行状態の配布番号と合う、新しい mine なら使う。
@@ -579,6 +607,7 @@ function applyMine() {
   if (!st || !app.mineCand || !isNewerMine(app.mine, app.mineCand, st.dealId)) return false;
   app.mine = app.mineCand;
   reconcile();
+  playReconcile();
   return true;
 }
 
@@ -589,7 +618,7 @@ function onArt(kind, body) {
   if (cur && cur.dealId === body.dealId && body.rev <= cur.rev) return;
   app.art[kind] = { dealId: body.dealId, rev: body.rev, data: body.data };
   reconcile();
-  refreshSetting();
+  refreshView();
 }
 
 // ホストから届いた絵。exact なら、mine に載っている版と同じものだけ。
@@ -605,7 +634,7 @@ function haveNow() {
   const m = app.mine;
   if (!m) return null;
   const rev = (k) => (hostArt(k) ? hostArt(k).rev : 0);
-  return { mine: m.rev, ship: rev('ship'), alien: rev('alien') };
+  return { mine: m.rev, ship: rev('ship'), alien: rev('alien'), inbox: haveInbox() };
 }
 
 // 届いた mine と、この端末の下書きを合わせる（チーム端末のみ）。
@@ -635,7 +664,7 @@ function reconcile() {
       else queue(`art:${kind}`, 'art', { device: app.device, kind, rev: lr, data: L.art[kind].data });
     }
   }
-  for (const [key, e] of app.outbox) if (outboxDone[e.kind](m, e.body)) app.outbox.delete(key);
+  for (const [key, e] of app.outbox) if (DONE[e.kind](m, e.body)) app.outbox.delete(key);
   saveLocal();
 }
 
@@ -666,10 +695,11 @@ function flushOutbox() {
   if (!app.outbox.size) return;
   const m = app.mine;
   for (const [key, e] of app.outbox) {
-    if (m && outboxDone[e.kind](m, e.body)) app.outbox.delete(key);
+    if (m && DONE[e.kind](m, e.body)) app.outbox.delete(key);
     else sendEntry(e);
   }
   refreshSaveState();
+  if (!$('screen-play').hidden && app.state) renderPlay(app.status); // 「送っています…」の表示を更新
 }
 
 function savingNow() {
@@ -682,11 +712,20 @@ function showPhase(status) {
   app.status = status;
   applyMine();
   if (app.state.phase === 'lobby') renderLobby(status);
-  else renderSetting(status);
+  else if (PLAY_PHASES.includes(app.state.phase) && !app.viewSheet) {
+    showScreen('screen-play');
+    renderPlay(status);
+  } else renderSetting(status);
 }
 
 function refreshSetting() {
   if (!$('screen-setting').hidden && app.state) renderSetting(app.status);
+}
+
+// いま出ている画面（設定・接近・接触）を描き直す
+function refreshView() {
+  if (!app.state || !app.status) return;
+  if (!$('screen-setting').hidden || !$('screen-play').hidden) showPhase(app.status);
 }
 
 function canEdit(m, stage) {
@@ -704,6 +743,7 @@ function renderSetting(status) {
   $('set-sub').textContent = [viewer ? '見るだけ（閲覧端末）' : 'チーム端末', PHASE_LABELS[st.phase], settingLabel(st.setting)]
     .filter(Boolean).join('　・　');
   $('set-leave').textContent = viewer ? '見るのをやめる' : '参加をやめる';
+  show('set-back-row', PLAY_PHASES.includes(st.phase));
   show('set-wait', !m);
   show('set-body', !!m);
   const notice = $('set-notice');
@@ -712,6 +752,9 @@ function renderSetting(status) {
   if (m.phase === 'ready') {
     notice.textContent = '設定フェーズが終わりました。段階1と2は確定しました。段階3（ネタばれ）は、まだ書き足せます。'
       + '先生が次のフェーズを始めるまで待ちましょう。';
+    notice.hidden = false;
+  } else if (PLAY_PHASES.includes(m.phase)) {
+    notice.textContent = `${PHASE_LABELS[m.phase]}の間は、設定は見るだけです。`;
     notice.hidden = false;
   }
   renderCards(m, viewer);
@@ -1121,9 +1164,32 @@ async function boot() {
   $('greet-btn').addEventListener('click', () => { sendGreet(); });
   $('leave-btn').addEventListener('click', () => { leave(); });
   $('set-leave').addEventListener('click', () => { leave(); });
+  $('play-leave').addEventListener('click', () => { leave(); });
+  $('play-sheet').addEventListener('click', () => {
+    commitPlayNotes();
+    app.viewSheet = true;
+    if (app.state && app.status) showPhase(app.status);
+    scrollTo(0, 0);
+  });
+  $('set-back').addEventListener('click', () => {
+    app.viewSheet = false;
+    if (app.state && app.status) showPhase(app.status);
+    scrollTo(0, 0);
+  });
+  playInit({
+    app,
+    store,
+    queue,
+    pending: (key) => app.outbox.has(key),
+    isOwner,
+    sendHelloSoon,
+    refresh: () => refreshView(),
+  });
   // ページを閉じる・隠すときは、書きかけを下書きに入れる
-  addEventListener('pagehide', () => commitSheet());
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') commitSheet(); });
+  addEventListener('pagehide', () => { commitSheet(); commitPlayNotes(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') { commitSheet(); commitPlayNotes(); }
+  });
   onVisible(() => {
     if (!app.link) return;
     app.link.nudge();
@@ -1145,6 +1211,7 @@ async function boot() {
   app.device = deviceId();
   $('device-label').textContent = `この端末の番号：${shortDevice(app.device)}`;
   $('set-device').textContent = `この端末の番号：${shortDevice(app.device)}`;
+  $('play-device').textContent = `この端末の番号：${shortDevice(app.device)}`;
   pruneDrafts();
 
   const hashCode = codeFromHash(location.hash);

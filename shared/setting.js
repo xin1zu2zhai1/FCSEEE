@@ -14,6 +14,8 @@ export const PHASE_LABELS = {
   lobby: '参加と練習',
   setting: '設定フェーズ',
   ready: '設定フェーズのあと',
+  approach: '接近フェーズ',
+  contact: '接触フェーズ',
 };
 
 export const DEFAULT_SETTING = { scenario: 'space', home: 'B', mode: 'choose' };
@@ -99,7 +101,7 @@ function newSetup(deal, home, now) {
   };
 }
 
-function bump(setup, now) {
+export function bump(setup, now) {
   setup.rev = Math.max(now, setup.rev + 1);
 }
 
@@ -107,7 +109,7 @@ function touch(room, now) {
   room.updatedAt = now;
 }
 
-function bumpAll(room, now) {
+export function bumpAll(room, now) {
   for (const team of Object.values(room.teams)) if (team.setup) bump(team.setup, now);
 }
 

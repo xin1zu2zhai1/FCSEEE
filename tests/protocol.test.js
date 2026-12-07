@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  topics, envelope, isEnvelope, versionMismatch, SeenIds, generateCode, checkTopic, artKindOfTopic,
+  topics, envelope, isEnvelope, versionMismatch, SeenIds, generateCode, checkTopic, artKindOfTopic, inboxNumOfTopic,
 } from '../shared/protocol.js';
 import { APP_NS, PROTOCOL_VERSION } from '../shared/version.js';
 
@@ -20,6 +20,9 @@ test('宛先の形', () => {
   assert.throws(() => t.art(1, 'A', 'photo'));
   assert.equal(artKindOfTopic(t.art(3, 'B', 'alien')), 'alien');
   assert.equal(artKindOfTopic(`${APP_NS}/${ROOM}/g1/A/art/photo`), null);
+  assert.equal(inboxNumOfTopic(t.inbox(2, 'A', 12)), 12);
+  assert.equal(inboxNumOfTopic(`${APP_NS}/${ROOM}/g1/A/inbox/0`), null);
+  assert.equal(inboxNumOfTopic(`${APP_NS}/${ROOM}/g1/A/inbox/+`), null);
   assert.equal(t.view(3, 'A'), `${APP_NS}/${ROOM}/g3/A/view`);
 });
 

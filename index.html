@@ -91,6 +91,7 @@
   <section id="screen-setting" hidden>
     <p class="team-title" id="set-title"></p>
     <p id="set-sub" class="muted"></p>
+    <p id="set-back-row" hidden><button type="button" id="set-back">← 通信の画面にもどる</button></p>
     <div id="set-notice" class="banner" role="status" hidden></div>
     <div id="set-wait" class="panel" hidden><p>カードを受け取っています…</p></div>
 
@@ -112,6 +113,42 @@
     <p class="row">
       <small class="muted" id="set-device"></small>
       <button type="button" id="set-leave" class="secondary">参加をやめる</button>
+    </p>
+  </section>
+
+  <!-- 接近フェーズ・接触フェーズ -->
+  <section id="screen-play" hidden>
+    <p class="team-title" id="play-title"></p>
+    <p id="play-sub" class="muted"></p>
+    <div class="turn-bar">
+      <p id="play-turn" class="turn" role="status"></p>
+      <p id="play-timer" class="clock" aria-live="off" hidden></p>
+    </div>
+    <div id="play-notice" class="banner" role="status" hidden></div>
+    <div id="play-wait" class="panel" hidden><p>受け取っています…</p></div>
+
+    <div id="play-body" hidden>
+      <div id="unaware" class="panel" hidden>
+        <h3>まだ何も探知していません</h3>
+        <p>レーダーには、まだ何も映っていません。何かが見つかったら、ここに出ます。</p>
+      </div>
+      <div id="syncing" class="panel" hidden><p>受け取っています…</p></div>
+      <div id="compose" class="panel compose" hidden></div>
+      <div id="decided" class="panel" hidden></div>
+      <div id="waiting" class="panel" hidden></div>
+      <div id="decide" class="panel" hidden></div>
+      <div id="contact" class="panel" hidden></div>
+
+      <h2>通信の記録</h2>
+      <p class="muted">新しいものが上です。メモはチームの中だけで、相手には届きません。</p>
+      <p id="timeline-empty" class="muted" hidden>まだ何もありません。</p>
+      <div id="timeline" class="timeline"></div>
+    </div>
+
+    <p class="row">
+      <button type="button" id="play-sheet" class="secondary">自分たちの設定を見る</button>
+      <small class="muted" id="play-device"></small>
+      <button type="button" id="play-leave" class="secondary">参加をやめる</button>
     </p>
   </section>
 

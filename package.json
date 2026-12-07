@@ -5,7 +5,7 @@
   "description": "FCSEEE ファーストコンタクト・シミュレーション（参加者用サイトと共通部分）",
   "scripts": {
     "test": "node --test \"tests/*.test.js\"",
-    "test:e2e": "node tests/e2e/check.e2e.js && node tests/e2e/lobby.e2e.js && node tests/e2e/setting.e2e.js"
+    "test:e2e": "node tests/e2e/check.e2e.js && node tests/e2e/lobby.e2e.js && node tests/e2e/setting.e2e.js && node tests/e2e/approach.e2e.js"
   },
   "devDependencies": {
     "aedes": "^0.51.3",
