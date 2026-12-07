@@ -3,24 +3,105 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>FCSEEE ファーストコンタクト・シミュレーション</title>
+  <title>FCSEEE チーム端末</title>
   <link rel="stylesheet" href="css/base.css">
+  <script type="module" src="js/team.js"></script>
 </head>
 <body>
 <main>
-  <h1>FCSEEE<br><small>ファーストコンタクト・シミュレーション</small></h1>
-
-  <div class="panel">
-    <p><strong>チームの参加画面は準備中です。</strong></p>
-    <p>いまは、学校の端末とネットワークで使えるかを調べる「接続テスト」だけ使えます。</p>
-    <p><a class="button" href="check.html">接続テストをする</a></p>
+  <div class="topbar">
+    <span class="title">FCSEEE <small>ファーストコンタクト・シミュレーション</small></span>
+    <span class="status" id="status" hidden></span>
   </div>
+  <div id="banner" class="banner" role="alert" hidden></div>
 
-  <footer>FCSEEE <span id="ver"></span></footer>
+  <!-- 参加番号を入れる -->
+  <section id="screen-code" hidden>
+    <h1><ruby>参加番号<rt>さんかばんごう</rt></ruby>を入れてください</h1>
+    <form id="code-form" class="panel" autocomplete="off">
+      <p>先生の画面に出ている6けたの数字です。</p>
+      <div class="row">
+        <input id="code-input" class="code-input" inputmode="numeric" pattern="[0-9０-９ ]*" maxlength="8"
+          aria-label="参加番号（6けた）" placeholder="000000">
+        <button type="submit">参加する</button>
+      </div>
+      <p id="code-error" class="muted" role="alert"></p>
+    </form>
+    <p><small>はじめて使う教室では、先に <a href="check.html">接続テスト</a> をしてください。</small></p>
+  </section>
+
+  <!-- つないでいる -->
+  <section id="screen-connecting" hidden>
+    <h1>じゅんびしています…</h1>
+    <div class="panel">
+      <p id="connecting-text">通信サーバーにつないでいます。</p>
+      <p><button type="button" id="connecting-cancel" class="secondary">やめる</button></p>
+    </div>
+  </section>
+
+  <!-- チームを選ぶ -->
+  <section id="screen-choose" hidden>
+    <h1>グループとチームを選んでください</h1>
+    <p id="choose-note" class="banner" role="alert" hidden></p>
+    <p>先生に言われたグループとチームを押してください。</p>
+    <div class="choice" role="radiogroup" aria-label="この端末の使い方">
+      <label><input type="radio" name="role" value="team" checked> チーム<ruby>端末<rt>たんまつ</rt></ruby>（送る係）</label>
+      <label><input type="radio" name="role" value="viewer"> 見るだけ（<ruby>閲覧<rt>えつらん</rt></ruby><ruby>端末<rt>たんまつ</rt></ruby>）</label>
+    </div>
+    <p><small>チーム端末は1チームに1台です。ほかのメンバーの端末やプロジェクターは「見るだけ」にしてください。</small></p>
+    <div id="pick" class="pick"></div>
+    <p><button type="button" id="choose-back" class="secondary">参加番号を入れ直す</button></p>
+  </section>
+
+  <!-- 参加したあと -->
+  <section id="screen-lobby" hidden>
+    <p class="team-title" id="lobby-title"></p>
+    <p id="lobby-role" class="muted"></p>
+
+    <div id="lobby-wait" class="panel" hidden>
+      <p id="lobby-wait-text"></p>
+      <p><button type="button" id="lobby-wait-cancel" class="secondary">ほかのチームを選ぶ</button></p>
+    </div>
+
+    <div id="lobby-greet" class="panel" hidden>
+      <h2 style="margin-top:0">練習：ホストにあいさつを送ろう</h2>
+      <p>ボタンを押すと、先生の画面に「こんにちは！」が届きます。</p>
+      <p class="row">
+        <button type="button" id="greet-btn">あいさつを送る</button>
+        <span id="greet-status" role="status"></span>
+      </p>
+    </div>
+
+    <div id="lobby-viewer" class="panel" hidden>
+      <p>この端末は「見るだけ」です。送ることはできません。</p>
+      <p id="viewer-team"></p>
+    </div>
+
+    <div id="lobby-ready" class="panel" hidden>
+      <p>先生が始めるまで、このまま待っていてください。</p>
+    </div>
+
+    <p class="row">
+      <small class="muted" id="device-label"></small>
+      <button type="button" id="leave-btn" class="secondary">参加をやめる</button>
+    </p>
+  </section>
+
+  <!-- お知らせ（ルームが閉じられた、など） -->
+  <section id="screen-message" hidden>
+    <h1 id="message-title"></h1>
+    <div class="panel">
+      <p id="message-text"></p>
+      <p><button type="button" id="message-btn"></button></p>
+    </div>
+  </section>
+
+  <footer>FCSEEE <span id="ver"></span> ・ <a href="check.html">接続テスト</a></footer>
 </main>
-<script type="module">
-  import { PROTOCOL_VERSION } from './shared/version.js';
-  document.getElementById('ver').textContent = `通信の版 ${PROTOCOL_VERSION}`;
+<script nomodule>
+  document.getElementById('banner').hidden = false;
+  document.getElementById('banner').textContent = 'このブラウザは古いため使えません。Chrome・Edge・Safari の新しい版で開いてください。';
 </script>
+<noscript><p class="banner bad">JavaScript を有効にしてください。</p></noscript>
 </body>
 </html>

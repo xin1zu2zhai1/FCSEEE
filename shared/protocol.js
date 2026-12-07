@@ -16,10 +16,30 @@ export function topics(roomId) {
     state: `${base}/state`, // ホスト → 全員（保持）
     presence: `${base}/presence`, // 全員（hello・bye・rollcall）
     out: (g, t) => `${team(g, t)}/out`, // チーム → ホスト
+    outAll: `${base}/+/+/out`, // ホストが全チームの送信をまとめて受け取る
     inbox: (g, t, n) => `${team(g, t)}/inbox/${n}`, // ホスト → チーム（1通ずつ保持）
     inboxAll: (g, t) => `${team(g, t)}/inbox/+`,
     view: (g, t) => `${team(g, t)}/view`, // ホスト → チーム（公開段階に達した相手の情報、保持）
   };
+}
+
+// チームの呼び名（スロット）：グループ番号とチーム（A か B）で 'g1A' のように表す。
+export function slotId(g, t) {
+  if (!Number.isInteger(g) || g < 1) throw new Error('グループ番号が不正です');
+  if (t !== 'A' && t !== 'B') throw new Error('チームは A か B です');
+  return `g${g}${t}`;
+}
+
+export function parseSlot(slot) {
+  const m = /^g([1-9]\d?)([AB])$/.exec(String(slot));
+  return m ? { g: Number(m[1]), t: m[2] } : null;
+}
+
+// チームの送信の宛先（…/g1/A/out）から、どのチームかを読み取る。
+export function slotOfOutTopic(base, topic) {
+  if (!topic.startsWith(`${base}/`)) return null;
+  const m = /^g([1-9]\d?)\/([AB])\/out$/.exec(topic.slice(base.length + 1));
+  return m ? slotId(Number(m[1]), m[2]) : null;
 }
 
 // 接続テスト用の、使い捨ての宛先。
