@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { topics, envelope, isEnvelope, versionMismatch, SeenIds, generateCode, checkTopic } from '../shared/protocol.js';
+import {
+  topics, envelope, isEnvelope, versionMismatch, SeenIds, generateCode, checkTopic, artKindOfTopic,
+} from '../shared/protocol.js';
 import { APP_NS, PROTOCOL_VERSION } from '../shared/version.js';
 
 const ROOM = '0123456789abcdef0123456789abcdef';
@@ -12,6 +14,12 @@ test('宛先の形', () => {
   assert.equal(t.out(1, 'A'), `${APP_NS}/${ROOM}/g1/A/out`);
   assert.equal(t.inbox(2, 'B', 7), `${APP_NS}/${ROOM}/g2/B/inbox/7`);
   assert.equal(t.inboxAll(2, 'B'), `${APP_NS}/${ROOM}/g2/B/inbox/+`);
+  assert.equal(t.mine(1, 'A'), `${APP_NS}/${ROOM}/g1/A/mine`);
+  assert.equal(t.art(1, 'A', 'ship'), `${APP_NS}/${ROOM}/g1/A/art/ship`);
+  assert.equal(t.artAll(1, 'A'), `${APP_NS}/${ROOM}/g1/A/art/+`);
+  assert.throws(() => t.art(1, 'A', 'photo'));
+  assert.equal(artKindOfTopic(t.art(3, 'B', 'alien')), 'alien');
+  assert.equal(artKindOfTopic(`${APP_NS}/${ROOM}/g1/A/art/photo`), null);
   assert.equal(t.view(3, 'A'), `${APP_NS}/${ROOM}/g3/A/view`);
 });
 

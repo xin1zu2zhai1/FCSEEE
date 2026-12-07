@@ -87,6 +87,34 @@
     </p>
   </section>
 
+  <!-- 設定フェーズ（カードと設定シート） -->
+  <section id="screen-setting" hidden>
+    <p class="team-title" id="set-title"></p>
+    <p id="set-sub" class="muted"></p>
+    <div id="set-notice" class="banner" role="status" hidden></div>
+    <div id="set-wait" class="panel" hidden><p>カードを受け取っています…</p></div>
+
+    <div id="set-body" hidden>
+      <h2>配られたカード</h2>
+      <div id="cards" class="cards"></div>
+      <h3>属性カード</h3>
+      <div id="attr-box"></div>
+      <div id="reroll-box" class="panel"></div>
+
+      <h2>設定シート</h2>
+      <p id="save-state" class="save-state" role="status"></p>
+      <div id="stage1" class="panel stage"></div>
+      <div id="stage2" class="panel stage"></div>
+      <div id="review-box" class="panel review"></div>
+      <div id="stage3" class="panel stage"></div>
+    </div>
+
+    <p class="row">
+      <small class="muted" id="set-device"></small>
+      <button type="button" id="set-leave" class="secondary">参加をやめる</button>
+    </p>
+  </section>
+
   <!-- お知らせ（ルームが閉じられた、など） -->
   <section id="screen-message" hidden>
     <h1 id="message-title"></h1>

@@ -9,6 +9,8 @@ function memoryBackend() {
     getItem: (k) => (m.has(k) ? m.get(k) : null),
     setItem: (k, v) => { m.set(k, String(v)); },
     removeItem: (k) => { m.delete(k); },
+    get length() { return m.size; },
+    key: (i) => [...m.keys()][i] ?? null,
   };
 }
 
@@ -50,4 +52,15 @@ test('壊れたデータは読み飛ばす', () => {
   const b = memoryBackend();
   b.setItem('fcseee-team:bad', '{not json');
   assert.equal(createStore('fcseee-team', b).get('bad', 'ok'), 'ok');
+});
+
+test('頭ごとにキーの一覧を出せる', () => {
+  const b = memoryBackend();
+  const team = createStore('fcseee-team', b);
+  team.set('draft:123456:g1A', {});
+  team.set('device', 'x');
+  createStore('fcseee-host', b).set('room', {});
+  assert.deepEqual(team.keys().sort(), ['device', 'draft:123456:g1A']);
+  assert.deepEqual(createStore('fcseee-team', throwing).keys(), []);
+  assert.deepEqual(createStore('fcseee-team', null).keys(), []);
 });

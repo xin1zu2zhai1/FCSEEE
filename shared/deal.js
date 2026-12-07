@@ -77,6 +77,42 @@ export function dealGroup({ scenario = 'space', home = 'B', mode = 'choose' } = 
   };
 }
 
+// 引き直し（ホストが許可したときに1回だけ）。deal を直さず、新しい配り方を返す。
+//   kind … 'ship' | 'appearance' | 'purpose' | 'attributes'
+// 宇宙船・外見・目的は、いまのカードとちがう1枚にする。
+// 属性は、いま配られているカードをなるべく避けて配り直し、「選ぶ」ならもう一度選んでもらう。
+export const REROLL_KINDS = ['ship', 'appearance', 'purpose', 'attributes'];
+
+export function redraw(deal, kind, { mode = 'choose' } = {}, rand = cryptoRandom) {
+  const next = { ...deal, attributeOffer: deal.attributeOffer.slice(), attributes: deal.attributes.slice() };
+  const other = (list, current) => {
+    const rest = list.filter((c) => c.id !== current);
+    return pickOne(rest.length ? rest : list, rand).id;
+  };
+  if (kind === 'ship') {
+    if (!deal.ship) throw new Error('宇宙船カードはありません');
+    next.ship = other(SHIPS, deal.ship);
+  } else if (kind === 'appearance') {
+    next.appearance = other(APPEARANCES, deal.appearance);
+  } else if (kind === 'purpose') {
+    next.purpose = other(PURPOSES, deal.purpose);
+  } else if (kind === 'attributes') {
+    const m = ATTRIBUTE_MODES[mode];
+    if (!m) throw new Error(`配り方が不正です: ${mode}`);
+    const avoid = new Set(deal.attributeOffer);
+    let offer = null;
+    for (let i = 0; i < 20 && !offer; i += 1) {
+      const o = offerAttributes(m.offer, rand);
+      if (o.every((id) => !avoid.has(id))) offer = o;
+    }
+    next.attributeOffer = offer || offerAttributes(m.offer, rand);
+    next.attributes = m.offer === ATTRIBUTE_PICK ? next.attributeOffer.slice() : [];
+  } else {
+    throw new Error(`引き直せないカードです: ${kind}`);
+  }
+  return next;
+}
+
 // チームが選んだ属性が正しいか。正しければ null、だめなら理由を返す。
 export function checkAttributeChoice(offer, chosen) {
   if (!Array.isArray(chosen)) return '選んだカードがありません';

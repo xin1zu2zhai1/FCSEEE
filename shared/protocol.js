@@ -20,7 +20,22 @@ export function topics(roomId) {
     inbox: (g, t, n) => `${team(g, t)}/inbox/${n}`, // ホスト → チーム（1通ずつ保持）
     inboxAll: (g, t) => `${team(g, t)}/inbox/+`,
     view: (g, t) => `${team(g, t)}/view`, // ホスト → チーム（公開段階に達した相手の情報、保持）
+    mine: (g, t) => `${team(g, t)}/mine`, // ホスト → チーム（自分のチームのカードと設定シート、保持）
+    art: (g, t, kind) => { // ホスト → チーム（自分のチームの絵 1枚、保持）
+      if (!ART_KINDS.includes(kind)) throw new Error('絵の種類が不正です');
+      return `${team(g, t)}/art/${kind}`;
+    },
+    artAll: (g, t) => `${team(g, t)}/art/+`,
   };
+}
+
+// 設定シートの絵：宇宙船（段階1）と異星人の姿（段階2）
+export const ART_KINDS = ['ship', 'alien'];
+
+// 絵の宛先（…/g1/A/art/ship）から、絵の種類を読み取る。
+export function artKindOfTopic(topic) {
+  const m = /\/art\/([a-z]+)$/.exec(topic);
+  return m && ART_KINDS.includes(m[1]) ? m[1] : null;
 }
 
 // チームの呼び名（スロット）：グループ番号とチーム（A か B）で 'g1A' のように表す。

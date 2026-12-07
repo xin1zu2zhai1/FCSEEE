@@ -228,6 +228,97 @@ select {
 .team-title { font-size: 1.8rem; font-weight: 700; margin: 0.2em 0; }
 .big-check { font-size: 1.3rem; font-weight: 700; color: var(--ok); }
 
+/* 設定フェーズ：カード */
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+.card {
+  background: var(--panel);
+  border: 2px solid var(--line);
+  border-radius: var(--radius);
+  padding: 10px 12px;
+  text-align: left;
+  font-weight: 400;
+  color: var(--ink);
+  line-height: 1.6;
+  display: block;
+}
+.card .kind { font-size: 0.8rem; color: var(--muted); display: block; }
+.card .name { font-size: 1.15rem; font-weight: 700; display: block; }
+.card .text { font-size: 0.92rem; margin: 4px 0; }
+.card ul { margin: 4px 0 0; padding-left: 1.2em; font-size: 0.88rem; color: var(--accent); }
+.card.ship { border-color: #6c7fd8; }
+.card.appearance { border-color: #2a9d8f; }
+.card.purpose { border-color: #e09f3e; }
+.card.attribute { border-color: #9c6ade; }
+button.card { min-height: 0; cursor: pointer; }
+button.card[aria-pressed="true"] { border-width: 4px; border-color: var(--accent); background: #e8edfb; padding: 8px 10px; }
+button.card[aria-pressed="true"] .name::before { content: '✓ '; color: var(--accent); }
+.pick-count { font-weight: 700; }
+
+/* 設定シート */
+.stage h3 { margin: 0 0 2px; font-size: 1.1rem; }
+.stage .when { margin: 0 0 8px; font-size: 0.85rem; color: var(--muted); }
+.field { margin: 12px 0; }
+.field label { font-weight: 700; display: block; }
+.field .help { font-size: 0.85rem; color: var(--muted); display: block; }
+.field textarea, .field input[type=text] {
+  font: inherit;
+  width: 100%;
+  border: 2px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: #fff;
+}
+.field textarea { min-height: 4.5em; resize: vertical; }
+.field textarea:focus, .field input[type=text]:focus { border-color: var(--accent); outline: none; }
+.field textarea:disabled, .field input[type=text]:disabled { background: #f0f2f7; color: var(--ink); }
+.field .count { font-size: 0.8rem; color: var(--muted); }
+.field .count.over { color: var(--bad); font-weight: 700; }
+.presets { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; }
+.presets button { min-height: 36px; padding: 4px 10px; font-size: 0.85rem; }
+.art { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; margin: 8px 0; }
+.art .thumb { width: 240px; max-width: 100%; aspect-ratio: 4 / 3; border: 2px solid var(--line); border-radius: 8px; overflow: hidden; background: #fff; }
+.art .thumb svg { width: 100%; height: 100%; display: block; }
+.art .thumb.empty { display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 0.9rem; }
+.save-state { font-size: 0.9rem; }
+.review { border-width: 2px; }
+.locked-note { font-size: 0.9rem; color: var(--muted); }
+
+/* お絵かき */
+dialog.pad {
+  width: min(980px, 100vw);
+  max-width: 100vw;
+  max-height: 100vh;
+  border: 0;
+  border-radius: var(--radius);
+  padding: 12px;
+  background: var(--bg);
+}
+dialog.pad::backdrop { background: rgba(10, 16, 30, 0.6); }
+.pad-head { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; align-items: center; }
+.pad-head h2 { margin: 0; }
+.pad-paper { margin: 8px 0; }
+.pad-canvas {
+  display: block;
+  /* 横向きの画面でも、紙の縦横の比（4:3）を保ったまま収める（ずれて描けないように） */
+  width: min(100%, calc(62vh * 4 / 3));
+  height: auto;
+  aspect-ratio: 4 / 3;
+  margin: 0 auto;
+  background: #fff;
+  border: 2px solid var(--line);
+  border-radius: 8px;
+  touch-action: none;
+  cursor: crosshair;
+}
+.pad-colors, .pad-tools { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.swatch { width: 44px; height: 44px; min-height: 44px; padding: 0; border-radius: 50%; border: 3px solid #fff; box-shadow: 0 0 0 1px var(--line); }
+.swatch[aria-checked="true"] { box-shadow: 0 0 0 3px var(--ink); }
+.tool { min-height: 44px; padding: 6px 12px; gap: 6px; }
+.tool[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
+.tool .dot { display: inline-block; border-radius: 50%; background: currentColor; }
+.pad-edit button { min-height: 44px; padding: 6px 14px; }
+.pad-note { color: var(--bad); font-weight: 700; min-height: 1.2em; }
+
 @media (max-width: 520px) {
   body { font-size: 16px; }
   th.opt, td.opt { display: none; }

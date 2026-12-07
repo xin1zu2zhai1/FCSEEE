@@ -45,7 +45,9 @@ export function newRoom({ code, groups, now = Date.now() }) {
   if (!Number.isInteger(n) || n < 1 || n > MAX_GROUPS) throw new Error(`グループ数は1〜${MAX_GROUPS}です`);
   const teams = {};
   for (const slot of slotsFor(n)) teams[slot] = { device: null, joinedAt: null, greet: null };
-  return { code, createdAt: now, updatedAt: now, groups: n, phase: 'lobby', teams, denied: [] };
+  return {
+    code, createdAt: now, updatedAt: now, groups: n, phase: 'lobby', setting: null, dealId: null, teams, denied: [],
+  };
 }
 
 export function expiresAt(room) {
@@ -169,6 +171,8 @@ export function publicState(room, summary, now = Date.now()) {
     kind: 'state',
     at: now,
     phase: room.phase,
+    setting: room.setting || null, // 遭遇状況など（全チームに知らせる）
+    dealId: room.dealId || null, // カードを配るたびに変わる番号
     groups: room.groups,
     expiresAt: expiresAt(room),
     teams,

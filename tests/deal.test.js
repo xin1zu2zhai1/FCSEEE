@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { dealTeam, dealGroup, offerAttributes, checkAttributeChoice } from '../shared/deal.js';
+import { dealTeam, dealGroup, offerAttributes, checkAttributeChoice, redraw } from '../shared/deal.js';
 import { hasConflict, getShip, getAppearance, getPurpose, getAttribute } from '../shared/cards.js';
 
 // 決まった並びの乱数（テストを毎回同じにする）
@@ -61,4 +61,38 @@ test('選んだ属性の確認', () => {
   assert.match(checkAttributeChoice(offer, ['glow', 'glow', 'aquatic']), /2回/);
   assert.match(checkAttributeChoice(offer, ['glow', 'short_life', 'long_life']), /配られていない/);
   assert.match(checkAttributeChoice(['short_life', 'long_life', 'glow'], ['short_life', 'long_life', 'glow']), /両立しない/);
+});
+
+test('引き直し：宇宙船・外見・目的は、いまとちがうカードになる', () => {
+  const rand = seeded(7);
+  for (let i = 0; i < 200; i += 1) {
+    const d = dealTeam({ mode: 'choose' }, rand);
+    for (const kind of ['ship', 'appearance', 'purpose']) {
+      const n = redraw(d, kind, { mode: 'choose' }, rand);
+      assert.notEqual(n[kind], d[kind]);
+      for (const other of ['ship', 'appearance', 'purpose'].filter((k) => k !== kind)) assert.equal(n[other], d[other]);
+    }
+  }
+});
+
+test('引き直し：属性は配り直し、「選ぶ」なら選び直し、「引く」ならそのまま確定', () => {
+  const rand = seeded(8);
+  const d = { ...dealTeam({ mode: 'choose' }, rand) };
+  d.attributes = d.attributeOffer.slice(0, 3);
+  const n = redraw(d, 'attributes', { mode: 'choose' }, rand);
+  assert.equal(n.attributeOffer.length, 6);
+  assert.deepEqual(n.attributes, []);
+  assert.equal(hasConflict(n.attributeOffer), false);
+  assert.ok(n.attributeOffer.every((id) => !d.attributeOffer.includes(id))); // なるべく別のカード
+  assert.deepEqual(d.attributes.length, 3); // もとの配り方は変えない
+  const dd = dealTeam({ mode: 'draw' }, rand);
+  const nd = redraw(dd, 'attributes', { mode: 'draw' }, rand);
+  assert.equal(nd.attributes.length, 3);
+  assert.deepEqual(nd.attributes, nd.attributeOffer);
+});
+
+test('引き直し：宇宙船カードのないチームは宇宙船を引き直せない', () => {
+  const d = dealTeam({ mode: 'choose', withShip: false }, seeded(9));
+  assert.throws(() => redraw(d, 'ship', {}, seeded(1)));
+  assert.throws(() => redraw(d, 'photo', {}, seeded(1)));
 });

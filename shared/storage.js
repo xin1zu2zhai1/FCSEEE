@@ -24,6 +24,19 @@ export function createStore(prefix, backend = defaultBackend()) {
         return false;
       }
     },
+    // この頭（prefix）のキーの一覧（頭を除いたもの）
+    keys() {
+      const out = [];
+      try {
+        for (let i = 0; i < backend.length; i += 1) {
+          const k = backend.key(i);
+          if (k && k.startsWith(`${prefix}:`)) out.push(k.slice(prefix.length + 1));
+        }
+      } catch {
+        /* 保存できない環境では空 */
+      }
+      return out;
+    },
     remove(key) {
       try {
         backend.removeItem(full(key));
