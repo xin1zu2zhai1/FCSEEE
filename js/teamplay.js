@@ -1,4 +1,5 @@
 // チーム端末の「接近フェーズ」と「接触フェーズ」の画面（作る順番の4番目）。
+// ネタばれタイムの画面は js/teamreveal.js（ここの renderPlay から ctx.renderReveal で呼ぶ）。
 //
 // 受け取るもの
 //   - 進行状態（state.play）：いまのターン、だれの番か、残り時間
@@ -12,7 +13,7 @@
 
 import { el, $, show } from '../shared/ui.js';
 import { PHASE_LABELS, SHEET_SAVE_MS, textLength, cleanText, settingLabel } from '../shared/setting.js';
-import { ruleFor, ruleText, ITEM_TYPES, noteMax, INTENT_MAX, PATTERNS, cleanMeetingUrl } from '../shared/approach.js';
+import { ruleFor, ruleText, ITEM_TYPES, noteMax, noteOpen, INTENT_MAX, PATTERNS, cleanMeetingUrl } from '../shared/approach.js';
 import { validateMessage, CHARSETS, KANJI_150 } from '../shared/rules.js';
 import { isValidDrawing, isEmptyDrawing } from '../shared/drawing.js';
 import { artThumb, cardName } from '../shared/cardview.js';
@@ -24,7 +25,7 @@ const TEXT_INPUT_MAX = 120;
 const MAX_INBOX = 300;
 const ASK_INBOX_MS = 3000;
 
-let ctx = null; // team.js からもらう { app, store, queue, pending, isOwner, sendHelloSoon, openSheet, leave }
+let ctx = null; // team.js からもらう { app, store, queue, pending, isOwner, sendHelloSoon, refresh, renderReveal }
 
 const P = {
   inbox: new Map(), // n → 届いたもの
@@ -270,7 +271,7 @@ export function tickPlay() {
   if (!st || !st.play || !m || !m.play) return;
   const left = clockLeft();
   const mineTurn = st.play.stage === 'turns' && st.play.actors.includes(myTeam()) && m.play.aware;
-  const watch = mineTurn || st.play.stage === 'contact';
+  const watch = mineTurn || st.play.stage === 'contact' || st.play.stage === 'reveal';
   if (watch && P.clock.running) {
     const key = `${m.play.id}|${st.play.stage}|${st.play.step}`;
     if (left <= 60 * 1000 && left > 50 * 1000 && !P.beeped.has(`${key}|60`)) { P.beeped.add(`${key}|60`); beep(1); }
@@ -282,13 +283,14 @@ export function tickPlay() {
 function renderClock() {
   const box = $('play-timer');
   const st = app().state;
-  if (!st || !st.play || st.play.stage === 'decide' || st.play.stage === 'ended') {
+  if (!st || !st.play || ['decide', 'ended', 'done'].includes(st.play.stage)) {
     box.hidden = true;
     return;
   }
   box.hidden = false;
   const left = clockLeft();
-  box.textContent = `${st.play.stage === 'contact' ? '接触フェーズ' : 'このステップ'}　残り ${fmtLeft(left)}${P.clock.running ? '' : '（止まっています）'}`;
+  const label = { contact: '接触フェーズ', reveal: 'ネタばれタイム' }[st.play.stage] || 'このステップ';
+  box.textContent = `${label}　残り ${fmtLeft(left)}${P.clock.running ? '' : '（止まっています）'}`;
   box.classList.toggle('low', left <= 60 * 1000);
 }
 
@@ -318,11 +320,19 @@ export function renderPlay(status) {
   ].filter(Boolean).join('　・　');
   $('play-leave').textContent = viewer ? '見るのをやめる' : '参加をやめる';
   const ready = !!(m && m.play && st.play && m.play.id != null);
+  const reveal = ready && (st.play.stage === 'reveal' || st.play.stage === 'done');
   show('play-wait', !ready);
-  show('play-body', ready);
+  show('play-body', ready && !reveal);
+  show('reveal-body', reveal);
+  $('play-sheet').hidden = reveal; // ネタばれタイムでは、自分たちの設定も記録の中にある
   if (!ready) return;
   renderClock();
   renderTurn(st, m);
+  if (reveal) {
+    $('play-notice').hidden = true;
+    ctx.renderReveal(st, m, viewer);
+    return;
+  }
   renderMain(st, m, viewer);
   renderTimeline(m, viewer);
 }
@@ -343,6 +353,10 @@ function renderTurn(st, m) {
     text = m.play.contact ? '接触フェーズ：Web会議で、相手と声で話します' : '接触フェーズ';
   } else if (p.stage === 'ended') {
     text = '接触フェーズが終わりました。先生の指示を待ちましょう';
+  } else if (p.stage === 'reveal') {
+    text = 'ネタばれタイム：おたがいの記録を見くらべて、話し合います';
+  } else if (p.stage === 'done') {
+    text = 'ネタばれタイムが終わりました';
   }
   box.textContent = text;
   box.classList.toggle('mine', p.stage === 'turns' && mine && m.play.aware);
@@ -682,7 +696,7 @@ function renderWaiting(m, viewer) {
 
 // ---- メモ（チーム内だけ） -----------------------------------------------------------
 
-function noteField(key, label, viewer) {
+export function noteField(key, label, viewer) {
   const id = `n-${key.replace(':', '-')}`;
   const ta = el('textarea', { id, rows: noteMax(key) > 200 ? '5' : '2', maxlength: String(noteMax(key)), 'data-note': key });
   ta.disabled = viewer || !canWrite();
@@ -692,7 +706,7 @@ function noteField(key, label, viewer) {
 
 function onNoteInput(key, ta) {
   const m = app().mine;
-  if (!P.local || !m || !m.play || !canWrite()) return;
+  if (!P.local || !m || !m.play || !canWrite() || !noteOpen(m.phase, key)) return;
   const prev = P.local.notes[key];
   P.local.notes[key] = { rev: prev ? prev.rev : 0, text: ta.value, dirty: true };
   savePlayLocal();
@@ -732,12 +746,14 @@ function noteValue(m, key) {
   return hn ? hn.text : '';
 }
 
-function updateNotes(m, viewer) {
+// メモの欄に、いまの内容を入れる。書けるのは、いまのフェーズで開いているメモだけ
+// （ネタばれタイムでは話し合いの記録だけ。ほかのメモは確定）。
+export function updateNotes(m, viewer) {
   for (const ta of document.querySelectorAll('#screen-play textarea[data-note]')) {
     const key = ta.dataset.note;
     const v = noteValue(m, key);
     if (document.activeElement !== ta && ta.value !== v) ta.value = v;
-    ta.disabled = viewer || !canWrite();
+    ta.disabled = viewer || !canWrite() || !noteOpen(m.phase, key);
     updateNoteCount(key, ta.value);
   }
 }

@@ -1,4 +1,5 @@
-// 作る順番の4番目（接近フェーズと接触フェーズ）を、本物のブラウザと手元のMQTTサーバーで確かめる。
+// 作る順番の4番目と5番目（接近フェーズ・接触フェーズ・ネタばれタイムと記録の印刷）を、
+// 本物のブラウザと手元のMQTTサーバーで確かめる。
 // サーバーは「保持（retain）をしない」1台だけにする（いちばん厳しい場合）。
 // 受信箱は、名乗りの「持っている数」から送り直す仕組みで届く。
 //
@@ -33,10 +34,15 @@ async function newPage({ clock = false } = {}) {
 const text = (page, sel) => page.textContent(sel).then((s) => (s || '').trim());
 const visible = (page, sel, timeout = 15000) => page.waitForSelector(`${sel}:not([hidden])`, { timeout });
 async function waitText(page, sel, re, timeout = 15000) {
-  await page.waitForFunction(([s, src]) => {
-    const n = document.querySelector(s);
-    return !!n && new RegExp(src).test(n.textContent);
-  }, [sel, re.source], { timeout });
+  try {
+    await page.waitForFunction(([s, src]) => {
+      const n = document.querySelector(s);
+      return !!n && new RegExp(src).test(n.textContent);
+    }, [sel, re.source], { timeout });
+  } catch (err) {
+    const now = await page.evaluate((s) => document.querySelector(s)?.textContent ?? '(なし)', sel).catch(() => '(読めない)');
+    throw new Error(`${sel} が ${re} になりません。いま：「${String(now).trim().slice(0, 300)}」`);
+  }
 }
 async function waitValue(page, sel, value, timeout = 15000) {
   await page.waitForFunction(([s, v]) => {
@@ -309,6 +315,8 @@ try {
     await host.page.selectOption('#pattern', 'simultaneous');
     await host.page.selectOption('#rule', 'B');
     await host.page.fill('#max-chars', '10');
+    await host.page.fill('#reveal-min', '20');
+    await waitText(host.page, '#approach-total', /ネタばれタイム 20分/);
     await host.page.click('#start-approach');
     await waitText(host.page, '#play-step', /両チーム/);
     for (const p of [teamA, teamB]) await visible(p.page, '#compose');
@@ -320,6 +328,9 @@ try {
     await waitText(teamA.page, '#msg-errors', /「海」は使える漢字にありません/);
     await teamA.page.fill('#msg-text', '1+1=2。');
     await teamA.page.waitForFunction(() => document.querySelector('#msg-errors').children.length === 0);
+    await teamA.page.fill('#msg-intent', 'かずをしらせたい');
+    await draw(teamA.page, '#msg-draw');
+    await teamA.page.waitForSelector('#msg-art svg');
     await teamA.page.click('#msg-send');
     await visible(teamA.page, '#decided');
     await teamB.page.click('#msg-none');
@@ -331,6 +342,129 @@ try {
     assert.equal(await count(teamB.page, '#timeline article[data-type="ship"]'), 1);
     assert.doesNotMatch(await text(teamB.page, '#timeline'), /ばいばい/);
     await teamA.page.waitForSelector('#timeline article[data-type="none"]');
+    await teamB.page.fill('textarea[data-note="mean:2"]', 'たしざんのもんだい');
+  });
+
+  await t.step('最後まで進めて接触し、ネタばれタイムを始めると、おたがいの記録が出る', async () => {
+    // 残りのステップは、だれも決めずに「次へ」（何も送らない）
+    for (let i = 0; i < 10 && await host.page.isHidden('#decide-controls'); i += 1) {
+      const before = await text(host.page, '#play-step');
+      await host.page.click('#next-step');
+      await host.page.waitForFunction((b) => !document.querySelector('#decide-controls').hidden
+        || document.querySelector('#play-step').textContent.trim() !== b, before);
+    }
+    await visible(host.page, '#decide-controls');
+    for (const p of [teamA, teamB]) {
+      await visible(p.page, '#decide');
+      await p.page.click('#decide [data-choice="yes"]');
+      await waitText(p.page, '#choice-state', /✓「接触する」/);
+    }
+    await host.page.waitForFunction(() => (document.querySelector('#choices').textContent.match(/接触する/g) || []).length === 2);
+    await host.page.click('#start-contact');
+    await waitText(host.page, '#contact-groups', /接触/);
+    await visible(host.page, '#questions-box');
+    await visible(host.page, '#print-box');
+    await teamA.page.fill('textarea[data-note="thought"]', 'なかよくなれそう');
+    await host.page.click('#groups-grid [data-slot="g1A"] button:has-text("見る")');
+    await waitText(host.page, '#detail-body', /なかよくなれそう/, 20000); // 接触フェーズの記録が先生の端末に届いてから
+    await host.page.click('#detail-close');
+    await host.page.click('#start-reveal');
+    await waitText(host.page, '#phase-name', /ネタばれタイム/);
+    await visible(host.page, '#reveal-controls');
+    await waitText(host.page, '#reveal-clock', /残り (19:\d\d|20:00)/);
+    for (const p of [teamA, teamB, viewer]) {
+      await visible(p.page, '#reveal-body', 20000);
+      await p.page.waitForSelector('#reveal-record .record', { timeout: 20000 });
+      await waitText(p.page, '#play-timer', /ネタばれタイム　残り/);
+    }
+    // おたがいの設定シートが全部（段階3も）見える
+    const rec = await text(teamA.page, '#reveal-record');
+    assert.match(rec, /ほそながい銀の船/);
+    assert.match(rec, /目が1つで大きい/);
+    assert.match(rec, /結果：接触した/);
+    assert.match(rec, /自分たち（チームA）/);
+    assert.match(rec, /相手（チームB）/);
+    assert.match(rec, /段階3（ネタばれ）/);
+    assert.match(rec, /なかよくなれそう/);
+    // 通信ごとに「伝えたかったこと」と「受け取った意味」が並ぶ
+    const sendA = '#reveal-record li.rec-send[data-team="A"][data-step="0"]';
+    await teamB.page.waitForSelector(sendA);
+    assert.match(await text(teamB.page, `${sendA} .rec-intent`), /かずをしらせたい/);
+    assert.match(await text(teamB.page, `${sendA} .rec-mean`), /たしざんのもんだい/);
+    assert.match(await text(teamB.page, sendA), /1\+1=2。/);
+    assert.match(await text(teamB.page, '#reveal-record li.rec-send[data-team="B"][data-step="0"]'), /何も送らないと決めた/);
+    // 絵：宇宙船2・姿2・通信1（あとから1枚ずつ届く）
+    await teamB.page.waitForFunction(() => document.querySelectorAll('#reveal-record .record svg').length === 5, null, { timeout: 20000 });
+    assert.equal(await count(teamB.page, '#reveal-record .thumb.empty'), 0);
+    // 会議のボタンと話し合いの問い
+    await teamA.page.waitForSelector('#reveal-meet');
+    assert.equal(await teamA.page.getAttribute('#reveal-meet', 'href'), 'https://meet.example.com/abc-defg');
+    assert.match(await teamA.page.getAttribute('#reveal-meet', 'rel'), /noopener/);
+    assert.match(await text(teamA.page, '#reveal-top'), /カメラはオフ/);
+    assert.equal(await count(teamA.page, '#reveal-questions li'), 4);
+  });
+
+  await t.step('話し合いの問いを変えると、チーム端末の問いも変わる', async () => {
+    await host.page.fill('#questions', 'どこで食い違った？\n\nもう一度やるなら？');
+    await host.page.click('#questions-save');
+    await waitText(host.page, '#questions-saved', /保存しました/);
+    for (const p of [teamA, teamB]) {
+      await p.page.waitForFunction(() => document.querySelectorAll('#reveal-questions li').length === 2);
+      assert.match(await text(p.page, '#reveal-questions'), /どこで食い違った？/);
+    }
+  });
+
+  await t.step('話し合いの記録はチーム端末で書き、閲覧端末と先生の画面に出る', async () => {
+    await teamA.page.fill('textarea[data-note="discuss"]', 'かずのつもりが、たしざんだと思われていた');
+    await waitValue(viewer.page, 'textarea[data-note="discuss"]', 'かずのつもりが、たしざんだと思われていた', 20000);
+    assert.ok(await viewer.page.isDisabled('textarea[data-note="discuss"]'));
+    await waitText(host.page, '#reveal-groups', /話し合いの記録 1\/2チーム/, 20000);
+  });
+
+  await t.step('ネタばれタイム中に再読み込みしても、記録と絵がまた届く（保持しないサーバーでも）', async () => {
+    await teamB.page.reload();
+    await visible(teamB.page, '#reveal-body', 20000);
+    await teamB.page.waitForSelector('#reveal-record .record', { timeout: 20000 });
+    await teamB.page.waitForFunction(() => document.querySelectorAll('#reveal-record .record svg').length === 5, null, { timeout: 20000 });
+    assert.equal(await count(teamB.page, '#reveal-questions li'), 2);
+  });
+
+  await t.step('記録の印刷：全部の記録（チームの中だけのメモと話し合いもふくむ）が出る', async () => {
+    const pr = await host.ctx.newPage();
+    watchErrors(pr, errors);
+    await pr.goto(`${web.base}/FCSEEE-HOST/print.html?g=1`);
+    await pr.waitForSelector('#records .record');
+    const all = await text(pr, '#records');
+    for (const re of [/かずをしらせたい/, /たしざんのもんだい/, /かずのつもりが、たしざんだと思われていた/, /なかよくなれそう/, /まるくて青い船/]) {
+      assert.match(all, re);
+    }
+    assert.equal(await count(pr, '#records svg'), 5);
+    assert.match(await text(pr, '#print-questions'), /どこで食い違った？/);
+    assert.match(await text(pr, '#print-title'), /グループ1/);
+    assert.ok(!(await pr.isDisabled('#print-btn')));
+    await pr.close();
+  });
+
+  await t.step('ネタばれタイムをやめると接触フェーズにもどり、もう一度始められる。終えると「終わりました」', async () => {
+    await host.page.click('#undo-reveal');
+    await waitText(host.page, '#phase-name', /接触フェーズ/);
+    for (const p of [teamA, teamB]) {
+      await visible(p.page, '#contact', 20000);
+      await waitText(p.page, '#play-turn', /接触フェーズが終わりました/);
+    }
+    await host.page.click('#start-reveal');
+    for (const p of [teamA, teamB]) {
+      await visible(p.page, '#reveal-body', 20000);
+      await p.page.waitForSelector('#reveal-record .record', { timeout: 20000 });
+    }
+    await waitValue(teamA.page, 'textarea[data-note="discuss"]', 'かずのつもりが、たしざんだと思われていた');
+    await host.page.click('#end-reveal');
+    await visible(host.page, '#reveal-ended');
+    for (const p of [teamA, teamB]) {
+      await visible(p.page, '#reveal-done', 20000);
+      await waitText(p.page, '#play-turn', /ネタばれタイムが終わりました/);
+      await p.page.waitForSelector('#play-timer', { state: 'hidden' });
+    }
   });
 
   await t.step('ルームを閉じると、チーム端末の下書きとホストの絵も消える', async () => {

@@ -6,10 +6,13 @@ import { randomBytes, toHex } from './crypto.js';
 export function topics(roomId) {
   if (!/^[0-9a-f]{32}$/.test(roomId)) throw new Error('roomId が不正です');
   const base = `${APP_NS}/${roomId}`;
-  const team = (g, t) => {
+  const group = (g) => {
     if (!Number.isInteger(g) || g < 1) throw new Error('グループ番号が不正です');
+    return `${base}/g${g}`;
+  };
+  const team = (g, t) => {
     if (t !== 'A' && t !== 'B') throw new Error('チームは A か B です');
-    return `${base}/g${g}/${t}`;
+    return `${group(g)}/${t}`;
   };
   return {
     base,
@@ -26,6 +29,13 @@ export function topics(roomId) {
       return `${team(g, t)}/art/${kind}`;
     },
     artAll: (g, t) => `${team(g, t)}/art/+`,
+    // ネタばれタイム：グループの記録（両チームで同じもの、保持）と、その絵（1枚ずつ保持）
+    reveal: (g) => `${group(g)}/reveal`,
+    revealArt: (g, id) => {
+      if (!REVEAL_ART_ID.test(id)) throw new Error('絵の番号が不正です');
+      return `${group(g)}/reveal/art/${id}`;
+    },
+    revealArtAll: (g) => `${group(g)}/reveal/art/+`,
   };
 }
 
@@ -36,6 +46,14 @@ export const ART_KINDS = ['ship', 'alien'];
 export function artKindOfTopic(topic) {
   const m = /\/art\/([a-z]+)$/.exec(topic);
   return m && ART_KINDS.includes(m[1]) ? m[1] : null;
+}
+
+// ネタばれタイムの絵の番号：ship-A、alien-B、msg-A-3（チームAがステップ3で送った通信の絵）
+export const REVEAL_ART_ID = /^(?:(?:ship|alien)-[AB]|msg-[AB]-\d{1,3})$/;
+
+export function revealArtIdOfTopic(topic) {
+  const m = /\/reveal\/art\/([^/]+)$/.exec(topic);
+  return m && REVEAL_ART_ID.test(m[1]) ? m[1] : null;
 }
 
 // 受信箱の宛先（…/g1/A/inbox/3）から、何通目かを読み取る。

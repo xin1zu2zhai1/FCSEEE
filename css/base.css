@@ -357,3 +357,47 @@ dialog.pad::backdrop { background: rgba(10, 16, 30, 0.6); }
 button.chosen { outline: 3px solid var(--accent); outline-offset: 2px; }
 .rules li { margin: 0.3em 0; }
 #meet-link { font-size: 1.2rem; }
+
+/* ネタばれタイムの記録（チーム端末と、ホストの印刷で共通） */
+.small { font-size: 0.88rem; }
+.record { margin: 12px 0; }
+.rec-head { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; margin-bottom: 12px; }
+.rec-head h3 { margin: 0 0 4px; }
+.rec-head p { margin: 4px 0; }
+.rec-result { font-weight: 700; font-size: 1.1rem; }
+.rec-teams { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
+.rec-team { background: var(--panel); border: 2px solid var(--line); border-radius: 10px; padding: 10px 14px; min-width: 0; }
+.rec-team.team-A { border-color: #6c7fd8; }
+.rec-team.team-B { border-color: #e09f3e; }
+.rec-team h3 { margin: 0 0 6px; }
+.rec-team h4 { margin: 14px 0 4px; }
+.rec-cards { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); }
+.rec-cards .card .text { font-size: 0.85rem; }
+.rec-arts { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 8px; }
+.rec-arts figure { margin: 0; }
+.rec-arts figcaption { font-size: 0.85rem; color: var(--muted); }
+.rec-arts .art .thumb { width: 200px; }
+.rec-fields { margin: 0; }
+.rec-fields dt { font-weight: 700; font-size: 0.88rem; color: var(--muted); margin-top: 6px; }
+.rec-fields dd { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.rec-discuss { white-space: pre-wrap; overflow-wrap: anywhere; }
+.rec-timeline { margin-top: 16px; }
+.rec-timeline h3 { margin-bottom: 4px; }
+.rec-list { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 8px; }
+.rec-list > li { background: var(--panel); border: 1px solid var(--line); border-left-width: 6px; border-radius: 10px; padding: 8px 12px; }
+.rec-list > li[data-team="A"] { border-left-color: #6c7fd8; }
+.rec-list > li[data-team="B"] { border-left-color: #e09f3e; }
+.rec-notice, .rec-send.none, .rec-send.unaware { color: var(--muted); }
+.rec-guess { font-size: 0.9rem; color: var(--muted); margin: 2px 0; white-space: pre-wrap; }
+.rec-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 6px; }
+.rec-pair > div { border-radius: 8px; padding: 6px 10px; min-width: 0; }
+.rec-intent { background: #f3f0fa; }
+.rec-mean { background: #eef6ff; }
+.rec-pair .kind { display: block; font-size: 0.8rem; color: var(--muted); }
+.rec-pair p { margin: 2px 0; white-space: pre-wrap; font-weight: 700; overflow-wrap: anywhere; }
+#reveal-meet { font-size: 1.2rem; }
+#reveal-questions ol { margin: 4px 0 10px; padding-left: 1.5em; }
+@media (max-width: 520px) {
+  .rec-pair { grid-template-columns: 1fr; }
+  .rec-teams { grid-template-columns: 1fr; }
+}

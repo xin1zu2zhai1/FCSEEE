@@ -8,10 +8,11 @@
 //   - 設定フェーズでは、自分のチームの宛先（mine：カードと設定シート、art：絵）を受け取る。
 //     書いたものはこの端末に保存してからホストへ送り、mine に載るまで送り直す（outbox）。
 //   - 接近・接触フェーズでは、受信箱（inbox/{n}）も受け取る。画面は js/teamplay.js。
+//   - ネタばれタイムでは、グループの記録（reveal）とその絵（reveal/art/{番号}）も受け取る。画面は js/teamreveal.js。
 
 import { resolveBrokers } from '../shared/brokers.js';
 import { RoomLink, loadMqtt } from '../shared/link.js';
-import { newId, parseSlot, artKindOfTopic, inboxNumOfTopic, ART_KINDS } from '../shared/protocol.js';
+import { newId, parseSlot, artKindOfTopic, inboxNumOfTopic, revealArtIdOfTopic, ART_KINDS } from '../shared/protocol.js';
 import { Presence } from '../shared/presence.js';
 import { createStore } from '../shared/storage.js';
 import { keepAwake, onVisible } from '../shared/device.js';
@@ -34,8 +35,9 @@ import { openPad } from './drawpad.js';
 import { playOutboxDone } from '../shared/approach.js';
 import {
   playInit, playLoad, playReset, onInbox, onInboxEmpty, haveInbox, playReconcile, onPlayState, tickPlay, renderPlay,
-  commitPlayNotes,
+  commitPlayNotes, noteField, updateNotes,
 } from './teamplay.js';
+import { revealInit, revealReset, onReveal, onRevealArt, onRevealEmpty, haveReveal, renderReveal } from './teamreveal.js';
 
 const store = createStore('fcseee-team');
 // タブごとの保存（同じブラウザで2つのチームを開いて試すときに、混ざらないように）
@@ -45,7 +47,7 @@ const tabStore = createStore('fcseee-team', (() => { try { return globalThis.ses
 const HOST_GRACE_MS = 10 * 1000;
 
 const SCREENS = ['screen-code', 'screen-connecting', 'screen-choose', 'screen-lobby', 'screen-setting', 'screen-play', 'screen-message'];
-const PLAY_PHASES = ['approach', 'contact'];
+const PLAY_PHASES = ['approach', 'contact', 'reveal'];
 // 送り直しをやめてよいか（設定フェーズの分と、接近・接触フェーズの分）
 const DONE = { ...outboxDone, ...playOutboxDone };
 const DRAFT_TTL_MS = 14 * 24 * 60 * 60 * 1000;
@@ -311,6 +313,12 @@ async function connect(code, restore) {
     else if (app.subs[2] && e.detail.topic.startsWith(app.subs[2].slice(0, -1))) { // 受信箱を消した（やり直し）
       onInboxEmpty(inboxNumOfTopic(e.detail.topic));
       refreshView();
+    } else if (app.subs[3] && e.detail.topic === app.subs[3]) { // ネタばれタイムの記録を消した
+      onRevealEmpty(null);
+      refreshView();
+    } else if (app.subs[4] && e.detail.topic.startsWith(app.subs[4].slice(0, -1))) {
+      const id = revealArtIdOfTopic(e.detail.topic);
+      if (id) { onRevealEmpty(id); refreshView(); }
     }
   });
   link.subscribe(link.t.state);
@@ -400,6 +408,10 @@ function onEnvelope(e) {
     else if (topic.startsWith(app.subs[2].slice(0, -1)) && env.type === 'inbox') {
       onInbox(inboxNumOfTopic(topic), env.body);
       refreshView();
+    } else if (topic === app.subs[3] && env.type === 'reveal') {
+      if (onReveal(env.body)) refreshView();
+    } else if (topic.startsWith(app.subs[4].slice(0, -1)) && env.type === 'revealart') {
+      if (onRevealArt(revealArtIdOfTopic(topic), env.body)) refreshView();
     }
   }
 }
@@ -547,11 +559,12 @@ function keepAwakeOnce() {
 function slotTopics() {
   const p = parseSlot(app.me.slot);
   return p && app.link && app.link.t
-    ? [app.link.t.mine(p.g, p.t), app.link.t.artAll(p.g, p.t), app.link.t.inboxAll(p.g, p.t)]
+    ? [app.link.t.mine(p.g, p.t), app.link.t.artAll(p.g, p.t), app.link.t.inboxAll(p.g, p.t),
+      app.link.t.reveal(p.g), app.link.t.revealArtAll(p.g)]
     : [];
 }
 
-// 自分のチームの宛先（mine・art・inbox）を受け取る。担当か閲覧のときだけ。
+// 自分のチームの宛先（mine・art・inbox）と、グループの宛先（reveal）を受け取る。担当か閲覧のときだけ。
 function syncSubs(status) {
   const want = (status === 'owner' || status === 'viewer') ? slotTopics() : [];
   if (want.join('|') === app.subs.join('|')) return;
@@ -581,6 +594,7 @@ function resetSlotData() {
   app.built = '';
   app.viewSheet = false;
   playReset();
+  revealReset();
 }
 
 // ホストが配ったカードを消した（参加と練習に戻った）。
@@ -592,6 +606,7 @@ function clearMine() {
   app.picking = new Set();
   app.built = '';
   playReset();
+  revealReset();
   if (app.state) afterState();
 }
 
@@ -634,7 +649,7 @@ function haveNow() {
   const m = app.mine;
   if (!m) return null;
   const rev = (k) => (hostArt(k) ? hostArt(k).rev : 0);
-  return { mine: m.rev, ship: rev('ship'), alien: rev('alien'), inbox: haveInbox() };
+  return { mine: m.rev, ship: rev('ship'), alien: rev('alien'), inbox: haveInbox(), reveal: haveReveal() };
 }
 
 // 届いた mine と、この端末の下書きを合わせる（チーム端末のみ）。
@@ -1184,7 +1199,9 @@ async function boot() {
     isOwner,
     sendHelloSoon,
     refresh: () => refreshView(),
+    renderReveal,
   });
+  revealInit({ app, sendHelloSoon, noteField, updateNotes });
   // ページを閉じる・隠すときは、書きかけを下書きに入れる
   addEventListener('pagehide', () => { commitSheet(); commitPlayNotes(); });
   document.addEventListener('visibilitychange', () => {

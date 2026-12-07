@@ -33,11 +33,12 @@ export const PLAY_DEFAULTS = {
   maxChars: 20, // 制限B の1回の文字数
   contactMin: 60,
   talkMin: 3, // 接触フェーズで、話す前に協議する目安
+  revealMin: 30,
 };
 
 export const TIME_PRESETS = {
-  original: { label: '原案どおり（遠距離10分・近距離5分・接触60分）', longMin: 10, shortMin: 5, contactMin: 60 },
-  lesson45: { label: '45分授業版（遠距離8分・近距離4分・接触35分）', longMin: 8, shortMin: 4, contactMin: 35 },
+  original: { label: '原案どおり（遠距離10分・近距離5分・接触60分・ネタばれ30分）', longMin: 10, shortMin: 5, contactMin: 60, revealMin: 30 },
+  lesson45: { label: '45分授業版（遠距離8分・近距離4分・接触35分・ネタばれ25分）', longMin: 8, shortMin: 4, contactMin: 35, revealMin: 25 },
 };
 
 export const PATTERNS = {
@@ -45,7 +46,7 @@ export const PATTERNS = {
   oneSided: { label: '一方が先に発見', firstLabel: '先に発見するチーム' },
 };
 
-export const NOTE_MAX = { mean: 100, guess: 100, heard: 600, thought: 600 };
+export const NOTE_MAX = { mean: 100, guess: 100, heard: 600, thought: 600, discuss: 1000 };
 export const INTENT_MAX = 200;
 export const MEETING_URL_MAX = 500;
 export const STATE_TICK_MS = 5 * 1000; // ターン中に進行状態を送り直す間隔（残り時間を配る）
@@ -81,6 +82,7 @@ export function normalizePlaySettings(input = {}) {
     maxChars: clampInt(s.maxChars, 5, 100, PLAY_DEFAULTS.maxChars),
     contactMin: clampInt(s.contactMin, 5, 120, PLAY_DEFAULTS.contactMin),
     talkMin: clampInt(s.talkMin, 1, 10, PLAY_DEFAULTS.talkMin),
+    revealMin: clampInt(s.revealMin, 5, 90, PLAY_DEFAULTS.revealMin),
   };
 }
 
@@ -135,7 +137,7 @@ export function leftMs(timer, now = Date.now()) {
   return timer.running ? Math.max(0, timer.endsAt - now) : Math.max(0, timer.left);
 }
 
-function startTimer(ms, running, now) {
+export function startTimer(ms, running, now) {
   return running ? { running: true, endsAt: now + ms, left: ms } : { running: false, endsAt: null, left: ms };
 }
 
@@ -382,6 +384,7 @@ export function setMeeting(room, g, url, now = Date.now()) {
   if (clean) room.meetings[g] = clean;
   else delete room.meetings[g];
   if (room.phase === 'contact') bumpAll(room, now);
+  if (room.phase === 'reveal') room.play.revealRev = Math.max(now, room.play.revealRev + 1); // ネタばれの記録に会議のアドレスがのる
   room.updatedAt = now;
   return true;
 }
@@ -461,10 +464,17 @@ export function recordSend(room, slot, device, body, now = Date.now()) {
 //   mean:{n}   … 受け取った通信 n の「どういう意味だと思う？」
 //   guess:{step} … 待っている間の「相手はどう返してくると思う？」
 //   heard / thought … 接触フェーズの記録（相手が言ったこと／そこから考えたこと）
+//   discuss … ネタばれタイムの話し合いの記録（ネタばれタイムの間だけ書ける。ほかのメモはそのとき確定）
 export function noteMax(key) {
   const m = /^(mean|guess):(\d{1,3})$/.exec(key);
   if (m) return NOTE_MAX[m[1]];
-  return key === 'heard' || key === 'thought' ? NOTE_MAX[key] : 0;
+  return ['heard', 'thought', 'discuss'].includes(key) ? NOTE_MAX[key] : 0;
+}
+
+// いま書けるメモか
+export function noteOpen(phase, key) {
+  if (phase === 'reveal') return key === 'discuss';
+  return (phase === 'approach' || phase === 'contact') && key !== 'discuss';
 }
 
 export function recordNote(room, slot, device, body, now = Date.now()) {
@@ -472,7 +482,7 @@ export function recordNote(room, slot, device, body, now = Date.now()) {
   if (!team || !body || !isRev(body.rev) || typeof body.key !== 'string') return 'invalid';
   const max = noteMax(body.key);
   if (!max) return 'invalid';
-  if (room.phase !== 'approach' && room.phase !== 'contact') return 'stale';
+  if (!noteOpen(room.phase, body.key)) return 'stale';
   const prev = team.play.notes[body.key];
   if (prev && body.rev <= prev.rev) return 'stale';
   team.play.notes[body.key] = { rev: body.rev, text: cleanText(body.text, max) };
@@ -511,6 +521,7 @@ export function publicPlay(room, now = Date.now()) {
     left: leftMs(p.timer, now),
     running: !!p.timer && p.timer.running,
     settings: p.settings,
+    revealRev: p.revealRev || 0, // ネタばれタイムの記録の版（チーム端末が、持っている記録が古いかを知る）
   };
 }
 
@@ -575,7 +586,7 @@ export function missingInbox(room, slot, have, limit = 20) {
 export const playOutboxDone = {
   send: (m, body) => !m.play || m.play.id !== body.playId || m.play.stage !== 'turns' || m.play.step !== body.step
     || (!!m.play.sends[body.step] && m.play.sends[body.step].rev >= body.rev),
-  note: (m, body) => !m.play || m.play.id !== body.playId
+  note: (m, body) => !m.play || m.play.id !== body.playId || !noteOpen(m.phase, body.key)
     || (!!m.play.notes[body.key] && m.play.notes[body.key].rev >= body.rev),
   choice: (m, body) => !m.play || m.play.id !== body.playId || m.play.stage !== 'decide' || m.play.choice.rev >= body.rev,
 };

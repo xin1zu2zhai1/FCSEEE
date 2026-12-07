@@ -16,6 +16,7 @@ export const PHASE_LABELS = {
   ready: '設定フェーズのあと',
   approach: '接近フェーズ',
   contact: '接触フェーズ',
+  reveal: 'ネタばれタイム',
 };
 
 export const DEFAULT_SETTING = { scenario: 'space', home: 'B', mode: 'choose' };

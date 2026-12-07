@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FCSEEE 紙の予備（伝達カードと設定シート）</title>
+  <link rel="stylesheet" href="css/base.css">
+  <style>
+    main { max-width: 900px; }
+    .sheet { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 14px 18px; margin: 16px 0; }
+    .sheet h2 { margin: 0 0 6px; }
+    .blank { display: inline-block; min-width: 4em; border-bottom: 1px solid var(--ink); }
+    .lines { border: 1px solid #9aa3b5; border-radius: 6px; margin: 4px 0 10px;
+      background-image: repeating-linear-gradient(transparent, transparent 1.9em, #c9cfdb 1.9em, #c9cfdb calc(1.9em + 1px)); }
+    .drawbox { border: 2px solid #9aa3b5; border-radius: 6px; aspect-ratio: 4 / 3; width: 100%; max-width: 360px; display: flex;
+      align-items: flex-start; justify-content: flex-start; padding: 4px 8px; color: var(--muted); font-size: 0.85rem; }
+    .draws { display: flex; flex-wrap: wrap; gap: 16px; }
+    .draws > div { flex: 1 1 260px; }
+    .cardbox { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+    .cardbox > div { border: 1px solid #9aa3b5; border-radius: 6px; padding: 4px 8px; min-height: 3.2em; font-size: 0.85rem; color: var(--muted); }
+    .cells { display: flex; flex-wrap: wrap; gap: 0; margin: 4px 0; }
+    .cells span { width: 2.1em; height: 2.1em; border: 1px solid #6b7588; margin: 0 -1px -1px 0; }
+    .word-row { display: flex; flex-wrap: wrap; gap: 10px; }
+    .word-row .cells { margin-right: 6px; }
+    .msg-card { border: 2px solid var(--ink); border-radius: 8px; padding: 10px 14px; margin: 14px 0; break-inside: avoid; background: #fff; }
+    .cut { border-top: 2px dashed #6b7588; margin: 10px -14px 8px; position: relative; }
+    .cut::after { content: '✂ 切り取って、上だけを相手に渡す（下はチームで保管）'; position: absolute; top: -0.9em; left: 14px; background: #fff;
+      padding: 0 6px; font-size: 0.8rem; color: var(--muted); }
+    .kanji { font-size: 1.15rem; letter-spacing: 0.25em; line-height: 1.8; word-break: break-all; }
+    .help { font-size: 0.82rem; color: var(--muted); margin: 0; }
+    @media print {
+      @page { size: A4; margin: 10mm; }
+      body { background: #fff; font-size: 10.5pt; line-height: 1.45; }
+      main { max-width: none; padding: 0; }
+      .no-print { display: none !important; }
+      .sheet { border: 0; padding: 0; margin: 0; break-after: page; }
+      .sheet:last-child { break-after: auto; }
+      .msg-card { margin: 0 0 6mm; padding: 6px 10px; }
+      .msg-card .drawbox { max-width: 62mm !important; }
+      .drawbox { max-width: 75mm; }
+      .lines { background-image: repeating-linear-gradient(transparent, transparent 1.7em, #c9cfdb 1.7em, #c9cfdb calc(1.7em + 1px)); }
+      .sheet h3 { margin: 8px 0 2px; }
+      a { color: inherit; text-decoration: none; }
+    }
+  </style>
+  <script type="module" src="js/paper.js"></script>
+</head>
+<body>
+<main>
+  <div class="panel no-print">
+    <h1 style="margin-top:0">紙の予備（伝達カードと設定シート）</h1>
+    <p>通信がまったくつながらないときに、紙で続けるための用紙です。先生が印刷して配ります。</p>
+    <p class="row nums">
+      <label>通信のルール
+        <select id="paper-rule">
+          <option value="A">制限A（数字・ひらがな・カタカナ）</option>
+          <option value="B">制限B（数字・記号・指定の漢字150字）</option>
+        </select></label>
+      <label id="paper-chars-row">1回の文字数 <input type="number" id="paper-chars" min="5" max="100" value="20" style="width:5em"></label>
+    </p>
+    <p class="row">
+      <label><input type="checkbox" id="paper-sheet" checked> 設定シート</label>
+      <label><input type="checkbox" id="paper-cards" checked> 伝達カード（1枚に2通）</label>
+      <label><input type="checkbox" id="paper-memo" checked> 受け取りメモ</label>
+      <label><input type="checkbox" id="paper-kanji"> 指定の漢字150字の表（制限B）</label>
+    </p>
+    <p class="row"><button type="button" id="paper-print">印刷する</button> <a href="index.html">チーム端末にもどる</a></p>
+    <p><small>紙で進めるときは、連絡員が伝達カードの上の部分を相手チームに渡します。「伝えたかったこと」は下の控えに書き、ネタばれまでチームで保管します。</small></p>
+  </div>
+  <div id="paper"></div>
+</main>
+</body>
+</html>
